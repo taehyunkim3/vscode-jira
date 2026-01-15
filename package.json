@@ -35,6 +35,16 @@
       {
         "command": "jira.configure",
         "title": "Jira: Configure Connection"
+      },
+      {
+        "command": "jira.sendToAgent",
+        "title": "Jira: Send to AI Agent",
+        "icon": "$(rocket)"
+      },
+      {
+        "command": "jira.refreshIssues",
+        "title": "Jira: Refresh Issues",
+        "icon": "$(refresh)"
       }
     ],
     "configuration": {
@@ -80,7 +90,19 @@
       ]
     },
     "menus": {
+      "view/title": [
+        {
+          "command": "jira.refreshIssues",
+          "when": "view == jira.issueList",
+          "group": "navigation"
+        }
+      ],
       "view/item/context": [
+        {
+          "command": "jira.sendToAgent",
+          "when": "view == jira.issueList",
+          "group": "inline"
+        },
         {
           "command": "jira.copyIssueForAgent",
           "when": "view == jira.issueList"

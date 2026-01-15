@@ -189,6 +189,49 @@ export class JiraClient {
   }
 
   /**
+   * 접근 가능한 프로젝트 목록 조회
+   */
+  async getProjects(): Promise<{ key: string; name: string }[]> {
+    const result = await this.request<{ key: string; name: string }[]>(
+      "/project/search?maxResults=100&orderBy=key"
+    );
+    // API가 values 배열을 반환하는 경우 처리
+    if (Array.isArray(result)) {
+      return result.map((p) => ({ key: p.key, name: p.name }));
+    }
+    // paginated 응답 처리
+    const paginated = result as unknown as {
+      values: { key: string; name: string }[];
+    };
+    if (paginated.values) {
+      return paginated.values.map((p) => ({ key: p.key, name: p.name }));
+    }
+    return [];
+  }
+
+  /**
+   * 프로젝트의 사용자 목록 조회
+   */
+  async getProjectUsers(
+    projectKey: string
+  ): Promise<{ accountId: string; displayName: string }[]> {
+    try {
+      const result = await this.request<
+        { accountId: string; displayName: string }[]
+      >(`/user/search?query=&maxResults=50`);
+      return result
+        .filter((u) => u.displayName)
+        .map((u) => ({
+          accountId: u.accountId,
+          displayName: u.displayName,
+        }));
+    } catch {
+      // 사용자 검색 API 실패시 빈 배열 반환
+      return [];
+    }
+  }
+
+  /**
    * 이슈에 가능한 상태 전환(Transition) 목록 조회
    */
   async getTransitions(issueKey: string): Promise<JiraTransition[]> {

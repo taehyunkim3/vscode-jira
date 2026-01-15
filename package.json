@@ -55,6 +55,16 @@
         "command": "jira.clearFilter",
         "title": "Jira: Clear Filter",
         "icon": "$(close)"
+      },
+      {
+        "command": "jira.filterByProject",
+        "title": "Jira: Filter by Project",
+        "icon": "$(folder)"
+      },
+      {
+        "command": "jira.filterByAssignee",
+        "title": "Jira: Filter by Assignee",
+        "icon": "$(person)"
       }
     ],
     "configuration": {
@@ -102,19 +112,24 @@
     "menus": {
       "view/title": [
         {
-          "command": "jira.filterByStatus",
+          "command": "jira.filterByProject",
           "when": "view == jira.issueList",
-          "group": "navigation"
+          "group": "navigation@1"
         },
         {
-          "command": "jira.clearFilter",
-          "when": "view == jira.issueList && jira.filterActive",
-          "group": "navigation"
+          "command": "jira.filterByAssignee",
+          "when": "view == jira.issueList",
+          "group": "navigation@2"
+        },
+        {
+          "command": "jira.filterByStatus",
+          "when": "view == jira.issueList",
+          "group": "navigation@3"
         },
         {
           "command": "jira.refreshIssues",
           "when": "view == jira.issueList",
-          "group": "navigation"
+          "group": "navigation@4"
         }
       ],
       "view/item/context": [

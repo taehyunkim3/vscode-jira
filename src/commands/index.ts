@@ -380,4 +380,242 @@ export function registerCommands(
       vscode.window.showInformationMessage("필터가 해제되었어요.");
     })
   );
+
+  // 프로젝트별 필터링
+  context.subscriptions.push(
+    vscode.commands.registerCommand("jira.filterByProject", async () => {
+      if (!jiraClient.isConfigured()) {
+        vscode.window.showWarningMessage("Jira 설정이 필요해요.");
+        return;
+      }
+
+      try {
+        const projects = await vscode.window.withProgress(
+          {
+            location: vscode.ProgressLocation.Notification,
+            title: "프로젝트 목록을 불러오는 중...",
+          },
+          async () => {
+            return await jiraClient.getProjects();
+          }
+        );
+
+        if (projects.length === 0) {
+          vscode.window.showWarningMessage("접근 가능한 프로젝트가 없어요.");
+          return;
+        }
+
+        const currentProject = issueTreeProvider.getProjectFilter();
+        const items = [
+          {
+            label: "$(circle-slash) 전체 프로젝트",
+            description: currentProject ? "" : "(현재)",
+            projectKey: null as string | null,
+          },
+          ...projects.map((project) => ({
+            label: `$(folder) ${project.key}`,
+            description:
+              project.name + (currentProject === project.key ? " (현재)" : ""),
+            projectKey: project.key as string | null,
+          })),
+        ];
+
+        const selected = await vscode.window.showQuickPick(items, {
+          placeHolder: "프로젝트를 선택하세요",
+        });
+
+        if (selected) {
+          issueTreeProvider.setProjectFilter(selected.projectKey);
+          await issueTreeProvider.refresh();
+          if (selected.projectKey) {
+            vscode.window.showInformationMessage(
+              `프로젝트 "${selected.projectKey}"로 필터링되었어요.`
+            );
+          } else {
+            vscode.window.showInformationMessage("전체 프로젝트를 표시해요.");
+          }
+        }
+      } catch (error) {
+        const message =
+          error instanceof Error ? error.message : "Unknown error";
+        vscode.window.showErrorMessage(
+          `프로젝트 목록을 불러오는데 실패했어요: ${message}`
+        );
+      }
+    })
+  );
+
+  // 담당자별 필터링
+  context.subscriptions.push(
+    vscode.commands.registerCommand("jira.filterByAssignee", async () => {
+      if (!jiraClient.isConfigured()) {
+        vscode.window.showWarningMessage("Jira 설정이 필요해요.");
+        return;
+      }
+
+      const currentFilter = issueTreeProvider.getAssigneeFilter();
+      const currentLabel = issueTreeProvider.getAssigneeFilterLabel();
+
+      type AssigneeItem = {
+        label: string;
+        description: string;
+        value:
+          | "mine"
+          | "unassigned"
+          | "mine+unassigned"
+          | "all"
+          | "select"
+          | { accountId: string; displayName: string };
+      };
+
+      const items: AssigneeItem[] = [
+        {
+          label: "$(account) 내 이슈",
+          description: currentFilter === "mine" ? "(현재)" : "",
+          value: "mine",
+        },
+        {
+          label: "$(question) 담당자 없음",
+          description: currentFilter === "unassigned" ? "(현재)" : "",
+          value: "unassigned",
+        },
+        {
+          label: "$(organization) 내 이슈 + 담당자 없음",
+          description: currentFilter === "mine+unassigned" ? "(현재)" : "",
+          value: "mine+unassigned",
+        },
+        {
+          label: "$(globe) 전체",
+          description: currentFilter === "all" ? "(현재)" : "",
+          value: "all",
+        },
+        {
+          label: "$(search) 특정 담당자 선택...",
+          description: "",
+          value: "select",
+        },
+      ];
+
+      // 현재 선택된 특정 담당자가 있으면 표시
+      if (typeof currentFilter === "object") {
+        items.unshift({
+          label: `$(person) ${currentFilter.displayName}`,
+          description: "(현재 선택됨)",
+          value: currentFilter,
+        });
+      }
+
+      const selected = await vscode.window.showQuickPick(items, {
+        placeHolder: `담당자 필터 선택 (현재: ${currentLabel})`,
+      });
+
+      if (!selected) {
+        return;
+      }
+
+      if (selected.value === "select") {
+        // 특정 담당자 선택
+        const assignees = issueTreeProvider.getAvailableAssignees();
+
+        if (assignees.length === 0) {
+          // 이슈에서 담당자를 찾을 수 없으면 API로 검색
+          const searchQuery = await vscode.window.showInputBox({
+            prompt: "담당자 이름을 입력하세요",
+            placeHolder: "홍길동",
+          });
+
+          if (!searchQuery) {
+            return;
+          }
+
+          try {
+            const users = await jiraClient.getProjectUsers(
+              issueTreeProvider.getProjectFilter() || ""
+            );
+            const matchingUsers = users.filter(
+              (u) =>
+                u.displayName
+                  .toLowerCase()
+                  .includes(searchQuery.toLowerCase()) ||
+                u.accountId.toLowerCase().includes(searchQuery.toLowerCase())
+            );
+
+            if (matchingUsers.length === 0) {
+              vscode.window.showWarningMessage(
+                `"${searchQuery}"와 일치하는 사용자를 찾을 수 없어요.`
+              );
+              return;
+            }
+
+            const userItems = matchingUsers.map((user) => ({
+              label: user.displayName,
+              description: user.accountId,
+              user,
+            }));
+
+            const selectedUser = await vscode.window.showQuickPick(userItems, {
+              placeHolder: "담당자를 선택하세요",
+            });
+
+            if (selectedUser) {
+              issueTreeProvider.setAssigneeFilter({
+                accountId: selectedUser.user.accountId,
+                displayName: selectedUser.user.displayName,
+              });
+              await issueTreeProvider.refresh();
+              vscode.window.showInformationMessage(
+                `담당자 "${selectedUser.user.displayName}"로 필터링되었어요.`
+              );
+            }
+          } catch (error) {
+            const message =
+              error instanceof Error ? error.message : "Unknown error";
+            vscode.window.showErrorMessage(
+              `사용자 검색에 실패했어요: ${message}`
+            );
+          }
+        } else {
+          // 기존 이슈에서 담당자 목록 표시
+          const userItems = assignees.map((user) => ({
+            label: user.displayName,
+            description: user.accountId,
+            user,
+          }));
+
+          const selectedUser = await vscode.window.showQuickPick(userItems, {
+            placeHolder: "담당자를 선택하세요",
+          });
+
+          if (selectedUser) {
+            issueTreeProvider.setAssigneeFilter({
+              accountId: selectedUser.user.accountId,
+              displayName: selectedUser.user.displayName,
+            });
+            await issueTreeProvider.refresh();
+            vscode.window.showInformationMessage(
+              `담당자 "${selectedUser.user.displayName}"로 필터링되었어요.`
+            );
+          }
+        }
+      } else if (typeof selected.value === "object") {
+        // 이미 선택된 특정 담당자 재선택
+        issueTreeProvider.setAssigneeFilter(selected.value);
+        await issueTreeProvider.refresh();
+      } else {
+        // 기본 필터 옵션 선택
+        issueTreeProvider.setAssigneeFilter(selected.value);
+        await issueTreeProvider.refresh();
+
+        const labels: Record<string, string> = {
+          mine: "내 이슈",
+          unassigned: "담당자 없음",
+          "mine+unassigned": "내 이슈 + 담당자 없음",
+          all: "전체",
+        };
+        vscode.window.showInformationMessage(
+          `"${labels[selected.value]}"로 필터링되었어요.`
+        );
+      }
+    })
+  );
 }

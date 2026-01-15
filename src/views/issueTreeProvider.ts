@@ -82,6 +82,16 @@ export class JiraIssueTreeItem extends vscode.TreeItem {
 }
 
 /**
+ * 담당자 필터 타입
+ */
+export type AssigneeFilterType =
+  | "mine" // 내가 담당자
+  | "unassigned" // 담당자 없음
+  | "mine+unassigned" // 내 이슈 + 담당자 없음
+  | "all" // 전체
+  | { accountId: string; displayName: string }; // 특정 사용자
+
+/**
  * Jira 이슈 목록을 사이드바에 표시하는 TreeDataProvider
  */
 export class JiraIssueTreeProvider
@@ -95,8 +105,52 @@ export class JiraIssueTreeProvider
   private issues: JiraIssue[] = [];
   private isLoading = false;
   private statusFilter: string | null = null;
+  private projectFilter: string | null = null;
+  private assigneeFilter: AssigneeFilterType = "mine";
 
   constructor(private readonly jiraClient: JiraClient) {}
+
+  /**
+   * 프로젝트 필터 설정
+   */
+  setProjectFilter(project: string | null): void {
+    this.projectFilter = project;
+  }
+
+  /**
+   * 현재 프로젝트 필터 반환
+   */
+  getProjectFilter(): string | null {
+    return this.projectFilter;
+  }
+
+  /**
+   * 담당자 필터 설정
+   */
+  setAssigneeFilter(filter: AssigneeFilterType): void {
+    this.assigneeFilter = filter;
+  }
+
+  /**
+   * 현재 담당자 필터 반환
+   */
+  getAssigneeFilter(): AssigneeFilterType {
+    return this.assigneeFilter;
+  }
+
+  /**
+   * 담당자 필터 레이블 반환
+   */
+  getAssigneeFilterLabel(): string {
+    if (this.assigneeFilter === "mine") return "내 이슈";
+    if (this.assigneeFilter === "unassigned") return "담당자 없음";
+    if (this.assigneeFilter === "mine+unassigned")
+      return "내 이슈 + 담당자 없음";
+    if (this.assigneeFilter === "all") return "전체";
+    if (typeof this.assigneeFilter === "object")
+      return this.assigneeFilter.displayName;
+    return "알 수 없음";
+  }
 
   /**
    * 상태 필터 설정
@@ -125,6 +179,54 @@ export class JiraIssueTreeProvider
   }
 
   /**
+   * 사용 가능한 담당자 목록 반환
+   */
+  getAvailableAssignees(): { accountId: string; displayName: string }[] {
+    const assignees = new Map<string, string>();
+    for (const issue of this.issues) {
+      if (issue.fields.assignee) {
+        assignees.set(
+          issue.fields.assignee.accountId,
+          issue.fields.assignee.displayName
+        );
+      }
+    }
+    return Array.from(assignees.entries())
+      .map(([accountId, displayName]) => ({ accountId, displayName }))
+      .sort((a, b) => a.displayName.localeCompare(b.displayName));
+  }
+
+  /**
+   * JQL 쿼리 생성
+   */
+  private buildJql(): string {
+    const conditions: string[] = [];
+
+    // 프로젝트 필터
+    if (this.projectFilter) {
+      conditions.push(`project = ${this.projectFilter}`);
+    }
+
+    // 담당자 필터
+    if (this.assigneeFilter === "mine") {
+      conditions.push("assignee = currentUser()");
+    } else if (this.assigneeFilter === "unassigned") {
+      conditions.push("assignee IS EMPTY");
+    } else if (this.assigneeFilter === "mine+unassigned") {
+      conditions.push("(assignee = currentUser() OR assignee IS EMPTY)");
+    } else if (typeof this.assigneeFilter === "object") {
+      conditions.push(`assignee = "${this.assigneeFilter.accountId}"`);
+    }
+    // 'all'인 경우 담당자 조건 없음
+
+    // 미해결 이슈만
+    conditions.push("resolution = Unresolved");
+
+    const jql = conditions.join(" AND ") + " ORDER BY updated DESC";
+    return jql;
+  }
+
+  /**
    * 이슈 목록 새로고침
    */
   async refresh(): Promise<void> {
@@ -143,7 +245,8 @@ export class JiraIssueTreeProvider
         return;
       }
 
-      const result = await this.jiraClient.getMyIssues();
+      const jql = this.buildJql();
+      const result = await this.jiraClient.searchIssues(jql);
       this.issues = result.issues;
     } catch (error) {
       const message = error instanceof Error ? error.message : "Unknown error";
@@ -168,7 +271,7 @@ export class JiraIssueTreeProvider
 
     let filteredIssues = this.issues;
 
-    // 상태 필터 적용
+    // 상태 필터 적용 (클라이언트 사이드)
     if (this.statusFilter) {
       filteredIssues = this.issues.filter(
         (issue) => issue.fields.status.name === this.statusFilter

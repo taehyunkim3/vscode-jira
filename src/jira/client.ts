@@ -152,7 +152,9 @@ export class JiraClient {
       "parent",
     ].join(",");
 
-    return this.request<JiraIssue>(`/issue/${issueKey}?fields=${fields}`);
+    return this.request<JiraIssue>(
+      `/issue/${issueKey}?fields=${fields}&expand=renderedFields`
+    );
   }
 
   /**
@@ -296,6 +298,14 @@ export class JiraClient {
       return node;
     }
 
+    if (node.type === "media") {
+      const id = node.attrs?.id || "";
+      const alt = node.attrs?.alt || "";
+      if (id || alt) {
+        return `\n{{MEDIA:${id}|${alt}}}\n`;
+      }
+    }
+
     let text = "";
 
     if (node.text) {
@@ -316,10 +326,6 @@ export class JiraClient {
           text += "```\n" + childText + "```\n";
         } else if (node.type === "blockquote") {
           text += "> " + childText + "\n";
-        } else if (node.type === "media") {
-          if (node.attrs && node.attrs.id) {
-            text += `\n{{MEDIA:${node.attrs.id}}}\n`;
-          }
         } else {
           text += childText;
         }
@@ -418,6 +424,7 @@ export class JiraClient {
       issueUrl: `${this.config?.baseUrl}/browse/${issue.key}`,
       title: fields.summary,
       description,
+      descriptionHtml: issue.renderedFields?.description,
       type: fields.issuetype.name,
       status: fields.status.name,
       priority: fields.priority?.name || "None",

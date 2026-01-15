@@ -212,7 +212,9 @@ export class IssueDetailPanel {
       // 이미지 비동기 로딩
       if (message.attachments) {
         for (const att of message.attachments) {
-          if (att.mimeType.startsWith("image/")) {
+          // mimeType이 없거나 image/로 시작하면 이미지로 처리
+          const mimeType = att.mimeType || "image/png";
+          if (mimeType.startsWith("image/") || !att.mimeType) {
             this.jiraClient
               .downloadAttachment(att.url)
               .then((base64) => {
@@ -220,7 +222,7 @@ export class IssueDetailPanel {
                   command: "updateImage",
                   url: att.url,
                   id: att.id,
-                  src: `data:${att.mimeType};base64,${base64}`,
+                  src: `data:${mimeType};base64,${base64}`,
                 });
               })
               .catch((e) => {
@@ -609,13 +611,40 @@ export class IssueDetailPanel {
 
         <div class="section">
           <div class="section-title">Description</div>
-          <div class="description">${(
-            this.escapeHtml(context.description) || "<em>설명이 없어요</em>"
-          ).replace(
-            /{{MEDIA:(.+?)}}/g,
-            (match, id) =>
-              `<div style="text-align:center; margin:10px 0;"><img src="https://file-icons.js.org/icons/default.svg" data-media-id="${id}" class="lazy-image content-image" style="max-width:100%; cursor:pointer;" onclick="showImagePreview(this.src)"></div>`
-          )}</div>
+          ${(() => {
+            // renderedFields.description (HTML)이 있으면 사용, 없으면 plain text 사용
+            if (context.descriptionHtml) {
+              // Jira base URL 추출 (예: https://your-domain.atlassian.net)
+              const baseUrl = context.issueUrl.replace(/\/browse\/.*$/, "");
+              const imageUrls: string[] = [];
+              const processedHtml = context.descriptionHtml.replace(
+                /<img([^>]*?)src=["']([^"']+)["']([^>]*)>/gi,
+                (match: string, before: string, src: string, after: string) => {
+                  let fullSrc = src;
+
+                  // 상대 경로인 경우 base URL 붙이기
+                  if (src.startsWith("/")) {
+                    fullSrc = baseUrl + src;
+                  } else if (!src.startsWith("http")) {
+                    // 상대 경로도 아니고 http도 아니면 무시
+                    return match;
+                  }
+
+                  imageUrls.push(fullSrc);
+                  return `<img${before}src="https://file-icons.js.org/icons/default.svg" data-url="${this.escapeHtml(
+                    fullSrc
+                  )}" class="lazy-image content-image" style="max-width:100%; cursor:pointer;" onclick="showImagePreview(this.src)"${after}>`;
+                }
+              );
+              return `<div class="description">${processedHtml}</div>`;
+            } else {
+              // fallback: plain text description
+              const escaped =
+                this.escapeHtml(context.description) ||
+                "<em>설명이 없어요</em>";
+              return `<div class="description">${escaped}</div>`;
+            }
+          })()}
         </div>
 
         ${
@@ -747,45 +776,13 @@ export class IssueDetailPanel {
           function changeStatus() {
             vscode.postMessage({ command: 'changeStatus' });
           }
-          
+
+          function openAttachment(url) {
+            vscode.postMessage({ command: 'openAttachment', url });
+          }
+
           function addComment() {
             vscode.postMessage({ command: 'addComment' });
-          }
-          
-          // 이미지 업데이트 메시지 리스너
-          window.addEventListener('message', event => {
-            const message = event.data;
-            if (message.command === 'updateImage') {
-              const imgs = document.querySelectorAll(\`img[data-url="\${message.url}"]\`);
-              imgs.forEach(img => {
-                img.src = message.src;
-              });
-              if (message.id) {
-                const mediaImgs = document.querySelectorAll(\`img[data-media-id="\${message.id}"]\`);
-                mediaImgs.forEach(img => {
-                  img.src = message.src;
-                });
-              }
-            }
-          });
-
-          // 초기 이미지 로딩 요청
-          (function() {
-            const attachments = ${JSON.stringify(context.attachments || [])};
-            if (attachments.length > 0) {
-              const images = attachments.filter(a => a.mimeType.startsWith('image/'));
-              if (images.length > 0) {
-                vscode.postMessage({ command: 'loadImages', attachments: images });
-              }
-            }
-          })();
-
-          function openInBrowser() {
-            vscode.postMessage({ command: 'openInBrowser' });
-          }
-          
-          function openAttachment(url) {
-            vscode.postMessage({ command: 'openAttachment', url: url });
           }
           
           function refresh() {
@@ -803,6 +800,93 @@ export class IssueDetailPanel {
           function hideLightbox() {
             document.getElementById('lightbox').style.display = 'none';
           }
+
+          // 이미지 업데이트 메시지 리스너
+          window.addEventListener('message', event => {
+            const message = event.data;
+            if (message.command === 'updateImage') {
+              // 1. URL 일치 이미지 업데이트 (첨부파일 영역)
+              // CSS.escape 처리 없이 안전하게 찾기 위해 속성 선택자 대신 순회 사용 권장되나 편의상 선택자 사용
+              // URL에 따옴표가 포함될 경우 문제될 수 있으므로 주의
+              try {
+                const imgs = document.querySelectorAll(\`img[data-url="\${message.url}"]\`);
+                imgs.forEach(img => {
+                  img.src = message.src;
+                });
+              } catch (e) {
+                console.error('Error selecting images by URL', e);
+              }
+
+              // 2. ID 일치 이미지 업데이트 (본문 영역)
+              let targetIds = new Set();
+              if (message.id) targetIds.add(message.id);
+
+              // URL로 ID 및 Filename 매칭
+              const att = _attachments.find(a => a.url === message.url);
+              if (att) {
+                if (att.id) targetIds.add(att.id);
+                if (att.filename) {
+                  try {
+                    const filenameImgs = document.querySelectorAll(\`img[data-filename="\${att.filename}"]\`);
+                    filenameImgs.forEach(img => {
+                      img.src = message.src;
+                    });
+                  } catch (e) {
+                    console.error('Error selecting images by filename', e);
+                  }
+                }
+              }
+
+              targetIds.forEach(id => {
+                const mediaImgs = document.querySelectorAll(\`img[data-media-id="\${id}"]\`);
+                mediaImgs.forEach(img => {
+                  img.src = message.src;
+                });
+              });
+
+              if (att && att.filename) {
+                const filenameImgs = document.querySelectorAll(\`img[data-filename="\${att.filename}"]\`);
+                filenameImgs.forEach(img => {
+                  img.src = message.src;
+                });
+              }
+            }
+          });
+
+          // 초기화 및 이미지 로딩 요청
+          (function() {
+            try {
+              _attachments = ${JSON.stringify(context.attachments || [])};
+              
+              // 1. Attachments 섹션 이미지
+              const attachmentImages = _attachments.filter(a => a.mimeType.startsWith('image/'));
+              
+              // 2. Description 내 data-url 이미지 (renderedFields에서 온 이미지들)
+              const descriptionImgs = document.querySelectorAll('.description img[data-url]');
+              const descriptionImageUrls = [];
+              descriptionImgs.forEach(img => {
+                const url = img.getAttribute('data-url');
+                if (url && !descriptionImageUrls.find(u => u.url === url)) {
+                  descriptionImageUrls.push({ url: url, mimeType: 'image/png' });
+                }
+              });
+              
+              // 모든 이미지 로드 요청
+              const allImages = [
+                ...attachmentImages.map(img => ({ id: img.id, url: img.url, mimeType: img.mimeType })),
+                ...descriptionImageUrls
+              ];
+              
+              if (allImages.length > 0) {
+                vscode.postMessage({ 
+                  command: 'loadImages', 
+                  attachments: allImages
+                });
+              }
+            } catch (e) {
+              console.error('Failed to initialize images', e);
+            }
+          })();
         </script>
         <div id="lightbox" class="lightbox" onclick="hideLightbox()">
           <img id="lightbox-img" src="" onclick="event.stopPropagation()">

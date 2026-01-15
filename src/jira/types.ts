@@ -144,6 +144,9 @@ export interface JiraIssue {
   key: string;
   self: string;
   fields: JiraIssueFields;
+  renderedFields?: {
+    description?: string;
+  };
 }
 
 export interface JiraSearchResult {
@@ -182,6 +185,7 @@ export interface AgentIssueContext {
   issueUrl: string;
   title: string;
   description: string;
+  descriptionHtml?: string; // 렌더링된 HTML (본문 이미지 포함)
   type: string;
   status: string;
   priority: string;

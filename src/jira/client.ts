@@ -1,4 +1,4 @@
-import * as vscode from 'vscode';
+import * as vscode from "vscode";
 import {
   JiraConfig,
   JiraIssue,
@@ -6,7 +6,7 @@ import {
   JiraDocumentNode,
   AgentIssueContext,
   JiraComment,
-} from './types';
+} from "./types";
 
 /**
  * Jira REST API 클라이언트
@@ -22,15 +22,15 @@ export class JiraClient {
    * VS Code 설정에서 Jira 설정 로드
    */
   loadConfig(): void {
-    const config = vscode.workspace.getConfiguration('jira');
-    const baseUrl = config.get<string>('baseUrl', '');
-    const email = config.get<string>('email', '');
-    const apiToken = config.get<string>('apiToken', '');
-    const defaultProject = config.get<string>('defaultProject', '');
+    const config = vscode.workspace.getConfiguration("jira");
+    const baseUrl = config.get<string>("baseUrl", "");
+    const email = config.get<string>("email", "");
+    const apiToken = config.get<string>("apiToken", "");
+    const defaultProject = config.get<string>("defaultProject", "");
 
     if (baseUrl && email && apiToken) {
       this.config = {
-        baseUrl: baseUrl.replace(/\/$/, ''), // 마지막 슬래시 제거
+        baseUrl: baseUrl.replace(/\/$/, ""), // 마지막 슬래시 제거
         email,
         apiToken,
         defaultProject,
@@ -59,11 +59,11 @@ export class JiraClient {
    */
   private getAuthHeader(): string {
     if (!this.config) {
-      throw new Error('Jira 설정이 완료되지 않았어요.');
+      throw new Error("Jira 설정이 완료되지 않았어요.");
     }
     const credentials = Buffer.from(
       `${this.config.email}:${this.config.apiToken}`
-    ).toString('base64');
+    ).toString("base64");
     return `Basic ${credentials}`;
   }
 
@@ -75,14 +75,16 @@ export class JiraClient {
     options: RequestInit = {}
   ): Promise<T> {
     if (!this.config) {
-      throw new Error('Jira 설정이 완료되지 않았어요. "Jira: Configure Connection" 명령을 실행해주세요.');
+      throw new Error(
+        'Jira 설정이 완료되지 않았어요. "Jira: Configure Connection" 명령을 실행해주세요.'
+      );
     }
 
     const url = `${this.config.baseUrl}/rest/api/3${endpoint}`;
     const headers: Record<string, string> = {
       Authorization: this.getAuthHeader(),
-      'Content-Type': 'application/json',
-      Accept: 'application/json',
+      "Content-Type": "application/json",
+      Accept: "application/json",
     };
 
     const response = await fetch(url, {
@@ -100,6 +102,26 @@ export class JiraClient {
       );
     }
 
+    // 응답이 JSON인지 확인
+    const contentType = response.headers.get("content-type");
+    if (!contentType || !contentType.includes("application/json")) {
+      const body = await response.text();
+      if (body.trim().startsWith("<")) {
+        throw new Error(
+          `Jira API 오류: 서버가 JSON 대신 HTML을 반환했어요.\n\n` +
+            `가능한 원인:\n` +
+            `1. Base URL이 잘못되었어요 (현재: ${this.config.baseUrl})\n` +
+            `   올바른 형식: https://your-domain.atlassian.net\n` +
+            `2. API 토큰이 잘못되었거나 만료되었어요\n` +
+            `3. 이메일 주소가 올바르지 않아요\n\n` +
+            `"Jira: Configure Connection" 명령으로 설정을 확인해주세요.`
+        );
+      }
+      throw new Error(
+        `예상치 못한 응답 형식: ${contentType}\n${body.substring(0, 200)}`
+      );
+    }
+
     return response.json() as Promise<T>;
   }
 
@@ -108,25 +130,25 @@ export class JiraClient {
    */
   async getIssue(issueKey: string): Promise<JiraIssue> {
     const fields = [
-      'summary',
-      'description',
-      'status',
-      'priority',
-      'issuetype',
-      'project',
-      'assignee',
-      'reporter',
-      'created',
-      'updated',
-      'labels',
-      'components',
-      'fixVersions',
-      'comment',
-      'attachment',
-      'issuelinks',
-      'subtasks',
-      'parent',
-    ].join(',');
+      "summary",
+      "description",
+      "status",
+      "priority",
+      "issuetype",
+      "project",
+      "assignee",
+      "reporter",
+      "created",
+      "updated",
+      "labels",
+      "components",
+      "fixVersions",
+      "comment",
+      "attachment",
+      "issuelinks",
+      "subtasks",
+      "parent",
+    ].join(",");
 
     return this.request<JiraIssue>(`/issue/${issueKey}?fields=${fields}`);
   }
@@ -135,7 +157,8 @@ export class JiraClient {
    * 현재 사용자에게 할당된 이슈 목록 조회
    */
   async getMyIssues(maxResults = 50): Promise<JiraSearchResult> {
-    const jql = 'assignee = currentUser() AND resolution = Unresolved ORDER BY updated DESC';
+    const jql =
+      "assignee = currentUser() AND resolution = Unresolved ORDER BY updated DESC";
     return this.searchIssues(jql, maxResults);
   }
 
@@ -146,10 +169,10 @@ export class JiraClient {
     const params = new URLSearchParams({
       jql,
       maxResults: maxResults.toString(),
-      fields: 'summary,status,priority,issuetype,project,assignee,updated',
+      fields: "summary,status,priority,issuetype,project,assignee,updated",
     });
 
-    return this.request<JiraSearchResult>(`/search?${params.toString()}`);
+    return this.request<JiraSearchResult>(`/search/jql?${params.toString()}`);
   }
 
   /**
@@ -168,14 +191,14 @@ export class JiraClient {
    */
   convertAdfToText(node: JiraDocumentNode | string | null): string {
     if (!node) {
-      return '';
+      return "";
     }
 
-    if (typeof node === 'string') {
+    if (typeof node === "string") {
       return node;
     }
 
-    let text = '';
+    let text = "";
 
     if (node.text) {
       text += node.text;
@@ -184,17 +207,17 @@ export class JiraClient {
     if (node.content) {
       for (const child of node.content) {
         const childText = this.convertAdfToText(child);
-        
-        if (node.type === 'paragraph' || node.type === 'heading') {
-          text += childText + '\n';
-        } else if (node.type === 'bulletList' || node.type === 'orderedList') {
+
+        if (node.type === "paragraph" || node.type === "heading") {
+          text += childText + "\n";
+        } else if (node.type === "bulletList" || node.type === "orderedList") {
           text += childText;
-        } else if (node.type === 'listItem') {
-          text += '• ' + childText + '\n';
-        } else if (node.type === 'codeBlock') {
-          text += '```\n' + childText + '```\n';
-        } else if (node.type === 'blockquote') {
-          text += '> ' + childText + '\n';
+        } else if (node.type === "listItem") {
+          text += "• " + childText + "\n";
+        } else if (node.type === "codeBlock") {
+          text += "```\n" + childText + "```\n";
+        } else if (node.type === "blockquote") {
+          text += "> " + childText + "\n";
         } else {
           text += childText;
         }
@@ -209,7 +232,7 @@ export class JiraClient {
    */
   private formatComment(comment: JiraComment): string {
     const body = this.convertAdfToText(comment.body);
-    const date = new Date(comment.created).toLocaleString('ko-KR');
+    const date = new Date(comment.created).toLocaleString("ko-KR");
     return `[${comment.author.displayName} - ${date}]\n${body}`;
   }
 
@@ -218,25 +241,27 @@ export class JiraClient {
    */
   convertToAgentContext(issue: JiraIssue): AgentIssueContext {
     const fields = issue.fields;
-    
+
     // 설명 텍스트 추출
     const description = this.convertAdfToText(fields.description);
-    
+
     // 코멘트 텍스트 추출
     const comments = (fields.comment?.comments || []).map((c) =>
       this.formatComment(c)
     );
 
     // 연결된 이슈 정보
-    const linkedIssues = (fields.issuelinks || []).map((link) => {
-      if (link.inwardIssue) {
-        return `${link.type.inward}: ${link.inwardIssue.key} - ${link.inwardIssue.fields.summary}`;
-      }
-      if (link.outwardIssue) {
-        return `${link.type.outward}: ${link.outwardIssue.key} - ${link.outwardIssue.fields.summary}`;
-      }
-      return '';
-    }).filter(Boolean);
+    const linkedIssues = (fields.issuelinks || [])
+      .map((link) => {
+        if (link.inwardIssue) {
+          return `${link.type.inward}: ${link.inwardIssue.key} - ${link.inwardIssue.fields.summary}`;
+        }
+        if (link.outwardIssue) {
+          return `${link.type.outward}: ${link.outwardIssue.key} - ${link.outwardIssue.fields.summary}`;
+        }
+        return "";
+      })
+      .filter(Boolean);
 
     // 서브태스크 정보
     const subtasks = (fields.subtasks || []).map(
@@ -244,17 +269,23 @@ export class JiraClient {
     );
 
     // Acceptance Criteria 추출 시도 (커스텀 필드에서)
-    let acceptanceCriteria = '';
+    let acceptanceCriteria = "";
     for (const key of Object.keys(fields)) {
-      if (key.startsWith('customfield_')) {
+      if (key.startsWith("customfield_")) {
         const value = fields[key];
-        if (typeof value === 'string' && value.toLowerCase().includes('acceptance')) {
+        if (
+          typeof value === "string" &&
+          value.toLowerCase().includes("acceptance")
+        ) {
           acceptanceCriteria = value;
           break;
         }
-        if (value && typeof value === 'object' && 'content' in value) {
+        if (value && typeof value === "object" && "content" in value) {
           const text = this.convertAdfToText(value as JiraDocumentNode);
-          if (text.toLowerCase().includes('acceptance') || text.toLowerCase().includes('기준')) {
+          if (
+            text.toLowerCase().includes("acceptance") ||
+            text.toLowerCase().includes("기준")
+          ) {
             acceptanceCriteria = text;
           }
         }
@@ -268,9 +299,9 @@ export class JiraClient {
       description,
       type: fields.issuetype.name,
       status: fields.status.name,
-      priority: fields.priority?.name || 'None',
-      assignee: fields.assignee?.displayName || 'Unassigned',
-      reporter: fields.reporter?.displayName || 'Unknown',
+      priority: fields.priority?.name || "None",
+      assignee: fields.assignee?.displayName || "Unassigned",
+      reporter: fields.reporter?.displayName || "Unknown",
       labels: fields.labels || [],
       components: (fields.components || []).map((c) => c.name),
       comments,
@@ -287,7 +318,7 @@ export class JiraClient {
     const sections: string[] = [];
 
     sections.push(`# ${context.issueKey}: ${context.title}`);
-    sections.push('');
+    sections.push("");
     sections.push(`🔗 **URL**: ${context.issueUrl}`);
     sections.push(`📋 **Type**: ${context.type}`);
     sections.push(`📊 **Status**: ${context.status}`);
@@ -296,61 +327,61 @@ export class JiraClient {
     sections.push(`📝 **Reporter**: ${context.reporter}`);
 
     if (context.labels.length > 0) {
-      sections.push(`🏷️ **Labels**: ${context.labels.join(', ')}`);
+      sections.push(`🏷️ **Labels**: ${context.labels.join(", ")}`);
     }
 
     if (context.components.length > 0) {
-      sections.push(`🧩 **Components**: ${context.components.join(', ')}`);
+      sections.push(`🧩 **Components**: ${context.components.join(", ")}`);
     }
 
-    sections.push('');
-    sections.push('## Description');
-    sections.push('');
-    sections.push(context.description || '_No description provided_');
+    sections.push("");
+    sections.push("## Description");
+    sections.push("");
+    sections.push(context.description || "_No description provided_");
 
     if (context.acceptanceCriteria) {
-      sections.push('');
-      sections.push('## Acceptance Criteria');
-      sections.push('');
+      sections.push("");
+      sections.push("## Acceptance Criteria");
+      sections.push("");
       sections.push(context.acceptanceCriteria);
     }
 
     if (context.subtasks.length > 0) {
-      sections.push('');
-      sections.push('## Subtasks');
-      sections.push('');
+      sections.push("");
+      sections.push("## Subtasks");
+      sections.push("");
       for (const st of context.subtasks) {
         sections.push(`- ${st}`);
       }
     }
 
     if (context.linkedIssues.length > 0) {
-      sections.push('');
-      sections.push('## Linked Issues');
-      sections.push('');
+      sections.push("");
+      sections.push("## Linked Issues");
+      sections.push("");
       for (const li of context.linkedIssues) {
         sections.push(`- ${li}`);
       }
     }
 
     if (context.comments.length > 0) {
-      sections.push('');
-      sections.push('## Comments');
-      sections.push('');
+      sections.push("");
+      sections.push("## Comments");
+      sections.push("");
       for (const comment of context.comments) {
         sections.push(comment);
-        sections.push('---');
+        sections.push("---");
       }
     }
 
-    sections.push('');
-    sections.push('---');
-    sections.push('');
+    sections.push("");
+    sections.push("---");
+    sections.push("");
     sections.push(
-      '> 💡 **AI Agent Instructions**: 위 Jira 이슈 내용을 바탕으로 필요한 코드 수정을 진행해주세요. ' +
-      'Description과 Acceptance Criteria를 주의 깊게 확인하고, 관련 파일을 찾아 수정해주세요.'
+      "> 💡 **AI Agent Instructions**: 위 Jira 이슈 내용을 바탕으로 필요한 코드 수정을 진행해주세요. " +
+        "Description과 Acceptance Criteria를 주의 깊게 확인하고, 관련 파일을 찾아 수정해주세요."
     );
 
-    return sections.join('\n');
+    return sections.join("\n");
   }
 }

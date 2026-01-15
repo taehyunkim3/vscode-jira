@@ -94,44 +94,19 @@ export class IssueDetailPanel {
     issueKey?: string;
     comment?: string;
   }): Promise<void> {
-    if (message.command === "copyForAgent") {
+    if (message.command === "sendToAgent") {
+      // AI 에이전트에게 전송 (기존 커맨드 재사용)
       if (this.currentIssue) {
-        const context = this.jiraClient.convertToAgentContext(
-          this.currentIssue
-        );
-        const formatted = this.jiraClient.formatForAgent(context);
-        await vscode.env.clipboard.writeText(formatted);
-        vscode.window.showInformationMessage(
-          `${this.currentIssue.key} 이슈 내용이 클립보드에 복사되었어요. AI 에이전트에게 붙여넣기 해주세요!`
-        );
+        await vscode.commands.executeCommand("jira.sendToAgent", {
+          issue: this.currentIssue,
+        });
       }
-    } else if (message.command === "sendToAgent") {
-      // AI 에이전트에게 직접 전송
+    } else if (message.command === "copyForAgent") {
+      // AI 에이전트용 복사 (기존 커맨드 재사용)
       if (this.currentIssue) {
-        const context = this.jiraClient.convertToAgentContext(
-          this.currentIssue
-        );
-        const formatted = this.jiraClient.formatForAgent(context);
-        const prompt = `다음 Jira 이슈를 분석하고, 필요한 코드 수정을 진행해주세요:\n\n${formatted}`;
-
-        try {
-          await vscode.commands.executeCommand("workbench.action.chat.open", {
-            query: prompt,
-          });
-          vscode.window.showInformationMessage(
-            `${this.currentIssue.key} 이슈가 AI 채팅에 전송되었어요!`
-          );
-        } catch {
-          await vscode.env.clipboard.writeText(prompt);
-          try {
-            await vscode.commands.executeCommand("workbench.action.chat.open");
-          } catch {
-            // 채팅 패널이 없는 경우
-          }
-          vscode.window.showInformationMessage(
-            `${this.currentIssue.key} 이슈가 클립보드에 복사되었어요! AI 채팅에 붙여넣기 해주세요.`
-          );
-        }
+        await vscode.commands.executeCommand("jira.copyIssueForAgent", {
+          issue: this.currentIssue,
+        });
       }
     } else if (message.command === "changeStatus") {
       // 상태 변경
@@ -477,7 +452,7 @@ export class IssueDetailPanel {
             <button class="secondary" onclick="changeStatus()">📊 상태 변경</button>
             <button class="secondary" onclick="addComment()">💬 댓글 추가</button>
             <button class="secondary" onclick="copyForAgent()">📋 복사</button>
-            <button class="primary" onclick="sendToAgent()">🚀 AI 에이전트에게 요청</button>
+            <button class="primary" onclick="sendToAgent()">🚀 복사 후 새 채팅 열기</button>
           </div>
         </div>
 

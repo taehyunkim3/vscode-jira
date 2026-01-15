@@ -1,6 +1,6 @@
 {
   "name": "jira-cursor-extension",
-  "displayName": "Jira for Cursor",
+  "displayName": "Jira for Cursor / Antigravity",
   "description": "Jira 카드 내용을 불러와 AI 에이전트가 자동으로 코드를 수정할 수 있도록 도와주는 익스텐션",
   "version": "0.1.0",
   "publisher": "your-publisher-name",
@@ -38,8 +38,8 @@
       },
       {
         "command": "jira.sendToAgent",
-        "title": "Jira: Send to AI Agent",
-        "icon": "$(rocket)"
+        "title": "Jira: Copy & Open AI Chat",
+        "icon": "$(copy)"
       },
       {
         "command": "jira.refreshIssues",

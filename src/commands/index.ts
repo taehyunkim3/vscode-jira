@@ -279,34 +279,58 @@ export function registerCommands(
               // 프롬프트 메시지 구성
               const prompt = `다음 Jira 이슈를 분석하고, 필요한 코드 수정을 진행해주세요:\n\n${formatted}`;
 
-              // VS Code 채팅 API 사용 시도 (Antigravity, Copilot 등)
-              try {
-                // vscode.chat API가 있는 경우 (VS Code 1.85+)
-                await vscode.commands.executeCommand(
-                  "workbench.action.chat.open",
-                  {
-                    query: prompt,
-                  }
-                );
-                vscode.window.showInformationMessage(
-                  `${issueKey} 이슈가 AI 채팅에 전송되었어요!`
-                );
-              } catch {
-                // 채팅 API가 없는 경우 클립보드에 복사
-                await vscode.env.clipboard.writeText(prompt);
+              // 먼저 클립보드에 복사 (가장 확실한 방법)
+              await vscode.env.clipboard.writeText(prompt);
 
-                // 채팅 패널 열기 시도
+              // 채팅 명령어 시도 리스트 (우선순비: Gemini -> Cursor -> VS Code)
+              // Antigravity (Gemini): Cmd+Shift+L -> gemini.openChat, google.gemini.chat.open
+              // Cursor: Cmd+T -> cursorAI.chat.newChat, aichat.newchataction
+              const chatCommands = [
+                "gemini.openChat", // Antigravity / Gemini
+                "google.gemini.chat.open", // Antigravity Alternative
+                "cursorAI.chat.newChat", // Cursor New Chat
+                "aichat.newchataction", // Cursor Alternative
+                "aipopup.action.modal.generate", // Cursor Cmd+K
+                "workbench.panel.chat.view.copilot.focus", // Copilot
+                "workbench.action.chat.open", // VS Code Default
+              ];
+
+              let chatOpened = false;
+              for (const cmd of chatCommands) {
                 try {
-                  await vscode.commands.executeCommand(
-                    "workbench.action.chat.open"
-                  );
+                  // 일부 명령어는 인자를 받을 수 있으므로 query 전달 시도
+                  if (cmd === "workbench.action.chat.open") {
+                    await vscode.commands.executeCommand(cmd, {
+                      query: prompt,
+                    });
+                  } else {
+                    await vscode.commands.executeCommand(cmd);
+                  }
+                  chatOpened = true;
+                  break;
                 } catch {
-                  // 채팅 패널이 없는 경우
+                  // 해당 명령어가 없거나 실패하면 다음 시도
+                  continue;
                 }
+              }
 
+              if (chatOpened) {
                 vscode.window.showInformationMessage(
-                  `${issueKey} 이슈가 클립보드에 복사되었어요! AI 채팅에 붙여넣기 해주세요.`
+                  `${issueKey} 이슈가 복사되었어요! 채팅창에 붙여넣기(Cmd+V) 해주세요.`
                 );
+              } else {
+                vscode.window
+                  .showInformationMessage(
+                    `${issueKey} 이슈가 클립보드에 복사되었어요! 채팅창을 열고 붙여넣기 해주세요.`,
+                    "채팅 열기"
+                  )
+                  .then((action) => {
+                    if (action === "채팅 열기") {
+                      vscode.commands.executeCommand(
+                        "workbench.action.chat.open"
+                      );
+                    }
+                  });
               }
             }
           );

@@ -343,8 +343,8 @@ export class JiraIssueTreeProvider
       );
     }
 
-    // 필터가 2개 이상 선택된 경우: 상태별 그룹화
-    if (this.statusFilters.size >= 2) {
+    // 그룹화 적용: 필터가 없거나(전체 보기) 2개 이상 선택된 경우
+    if (this.statusFilters.size === 0 || this.statusFilters.size >= 2) {
       const groups = new Map<string, number>();
       for (const issue of filteredIssues) {
         const status = issue.fields.status.name;
@@ -366,7 +366,7 @@ export class JiraIssueTreeProvider
       return Promise.resolve(groupItems);
     }
 
-    // 필터가 없거나 1개만 선택된 경우: 플랫 리스트 (기존 방식)
+    // 필터가 1개만 선택된 경우: 플랫 리스트
     return Promise.resolve(
       filteredIssues.map(
         (issue) =>

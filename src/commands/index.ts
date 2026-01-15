@@ -207,7 +207,7 @@ export function registerCommands(
             },
             async () => {
               const issue = await jiraClient.getIssue(issueKey);
-              const context = jiraClient.convertToAgentContext(issue);
+              const context = await jiraClient.convertToAgentContext(issue);
               const formatted = jiraClient.formatForAgent(context);
               await vscode.env.clipboard.writeText(formatted);
               vscode.window.showInformationMessage(
@@ -273,7 +273,9 @@ export function registerCommands(
             },
             async () => {
               const issue = await jiraClient.getIssue(issueKey);
-              const agentContext = jiraClient.convertToAgentContext(issue);
+              const agentContext = await jiraClient.convertToAgentContext(
+                issue
+              );
               const formatted = jiraClient.formatForAgent(agentContext);
 
               // 프롬프트 메시지 구성

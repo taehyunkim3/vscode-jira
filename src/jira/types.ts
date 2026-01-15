@@ -194,4 +194,12 @@ export interface AgentIssueContext {
   subtasks: string[];
   acceptanceCriteria?: string;
   technicalDetails?: string;
+  attachments: {
+    id: string; // 이미지 매칭용 ID
+    filename: string;
+    url: string; // 원본 링크
+    src?: string; // 이미지 표시용 (Data URI)
+    mimeType: string;
+    thumbnailUrl?: string;
+  }[];
 }

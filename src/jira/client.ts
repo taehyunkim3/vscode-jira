@@ -316,6 +316,10 @@ export class JiraClient {
           text += "```\n" + childText + "```\n";
         } else if (node.type === "blockquote") {
           text += "> " + childText + "\n";
+        } else if (node.type === "media") {
+          if (node.attrs && node.attrs.id) {
+            text += `\n{{MEDIA:${node.attrs.id}}}\n`;
+          }
         } else {
           text += childText;
         }
@@ -337,7 +341,26 @@ export class JiraClient {
   /**
    * 이슈를 AI 에이전트용 컨텍스트로 변환
    */
-  convertToAgentContext(issue: JiraIssue): AgentIssueContext {
+  /**
+   * 첨부파일(이미지) 다운로드 및 Base64 변환
+   */
+  /**
+   * 첨부파일(이미지) 다운로드 및 Base64 변환
+   */
+  public async downloadAttachment(url: string): Promise<string> {
+    const response = await fetch(url, {
+      headers: {
+        Authorization: this.getAuthHeader(),
+      },
+    });
+    const buffer = await response.arrayBuffer();
+    return Buffer.from(buffer).toString("base64");
+  }
+
+  /**
+   * 이슈를 AI 에이전트용 컨텍스트로 변환
+   */
+  async convertToAgentContext(issue: JiraIssue): Promise<AgentIssueContext> {
     const fields = issue.fields;
 
     // 설명 텍스트 추출
@@ -406,6 +429,16 @@ export class JiraClient {
       linkedIssues,
       subtasks,
       acceptanceCriteria,
+      attachments: (fields.attachment || []).map((att) => {
+        // 이미지 로딩은 비동기로 처리 (UI 렌더링 후)
+        return {
+          id: att.id,
+          filename: att.filename,
+          url: att.content,
+          mimeType: att.mimeType,
+          thumbnailUrl: (att as any).thumbnail,
+        };
+      }),
     };
   }
 

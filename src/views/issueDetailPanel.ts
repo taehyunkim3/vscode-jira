@@ -78,7 +78,9 @@ export class IssueDetailPanel {
 
     try {
       this.currentIssue = await this.jiraClient.getIssue(issueKey);
-      const context = this.jiraClient.convertToAgentContext(this.currentIssue);
+      const context = await this.jiraClient.convertToAgentContext(
+        this.currentIssue
+      );
       this.panel.webview.html = this.getIssueHtml(context);
     } catch (error) {
       const message = error instanceof Error ? error.message : "Unknown error";
@@ -93,6 +95,8 @@ export class IssueDetailPanel {
     command: string;
     issueKey?: string;
     comment?: string;
+    url?: string;
+    attachments?: { id: string; url: string; mimeType: string }[];
   }): Promise<void> {
     if (message.command === "sendToAgent") {
       // AI 에이전트에게 전송 (기존 커맨드 재사용)
@@ -197,6 +201,32 @@ export class IssueDetailPanel {
         if (config) {
           const url = `${config.baseUrl}/browse/${this.currentIssue.key}`;
           vscode.env.openExternal(vscode.Uri.parse(url));
+        }
+      }
+    } else if (message.command === "openAttachment") {
+      // 첨부파일 열기
+      if (message.url) {
+        vscode.env.openExternal(vscode.Uri.parse(message.url));
+      }
+    } else if (message.command === "loadImages") {
+      // 이미지 비동기 로딩
+      if (message.attachments) {
+        for (const att of message.attachments) {
+          if (att.mimeType.startsWith("image/")) {
+            this.jiraClient
+              .downloadAttachment(att.url)
+              .then((base64) => {
+                this.panel.webview.postMessage({
+                  command: "updateImage",
+                  url: att.url,
+                  id: att.id,
+                  src: `data:${att.mimeType};base64,${base64}`,
+                });
+              })
+              .catch((e) => {
+                console.error(`Failed to load image ${att.url}:`, e);
+              });
+          }
         }
       }
     } else if (message.command === "refresh") {
@@ -441,6 +471,64 @@ export class IssueDetailPanel {
           .copy-hint p {
             margin: 0;
           }
+          .attachments-grid {
+            display: grid;
+            grid-template-columns: repeat(auto-fill, minmax(150px, 1fr));
+            gap: 12px;
+            margin-top: 12px;
+          }
+          .attachment-item {
+            border: 1px solid var(--vscode-widget-border);
+            border-radius: 4px;
+            overflow: hidden;
+            background-color: var(--vscode-editor-background);
+            transition: transform 0.2s;
+          }
+          .attachment-item:hover {
+            transform: translateY(-2px);
+            box-shadow: 0 4px 8px rgba(0,0,0,0.1);
+          }
+          .attachment-thumbnail {
+            width: 100%;
+            height: 120px;
+            object-fit: cover;
+            background-color: var(--vscode-editor-inactiveSelectionBackground);
+            cursor: pointer;
+          }
+          .attachment-info {
+            padding: 8px;
+            font-size: 11px;
+            white-space: nowrap;
+            overflow: hidden;
+            text-overflow: ellipsis;
+          }
+          .attachment-link {
+            color: var(--vscode-textLink-foreground);
+            text-decoration: none;
+          }
+          .attachment-link:hover {
+            text-decoration: underline;
+          }
+          .lightbox {
+            display: none;
+            position: fixed;
+            top: 0;
+            left: 0;
+            width: 100%;
+            height: 100%;
+            background: rgba(0,0,0,0.8);
+            z-index: 1000;
+            justify-content: center;
+            align-items: center;
+            cursor: zoom-out;
+          }
+          .lightbox img {
+            max-width: 90%;
+            max-height: 90%;
+            border-radius: 4px;
+            box-shadow: 0 0 20px rgba(0,0,0,0.5);
+            cursor: default;
+          }
         </style>
       </head>
       <body>
@@ -521,10 +609,56 @@ export class IssueDetailPanel {
 
         <div class="section">
           <div class="section-title">Description</div>
-          <div class="description">${
+          <div class="description">${(
             this.escapeHtml(context.description) || "<em>설명이 없어요</em>"
-          }</div>
+          ).replace(
+            /{{MEDIA:(.+?)}}/g,
+            (match, id) =>
+              `<div style="text-align:center; margin:10px 0;"><img src="https://file-icons.js.org/icons/default.svg" data-media-id="${id}" class="lazy-image content-image" style="max-width:100%; cursor:pointer;" onclick="showImagePreview(this.src)"></div>`
+          )}</div>
         </div>
+
+        ${
+          context.attachments && context.attachments.length > 0
+            ? `
+          <div class="section">
+            <div class="section-title">Attachments (${
+              context.attachments.length
+            })</div>
+            <div class="attachments-grid">
+              ${context.attachments
+                .map((att) => {
+                  const isImage = att.mimeType.startsWith("image/");
+                  return `
+                  <div class="attachment-item">
+                    ${
+                      isImage
+                        ? `<img src="${
+                            att.thumbnailUrl ||
+                            "https://file-icons.js.org/icons/default.svg"
+                          }" data-url="${
+                            att.url
+                          }" class="attachment-thumbnail lazy-image" alt="${this.escapeHtml(
+                            att.filename
+                          )}" onclick="showImagePreview(this.src)" onerror="this.src='https://file-icons.js.org/icons/default.svg'; this.style.objectFit='contain';">`
+                        : `<div class="attachment-thumbnail" style="display:flex;align-items:center;justify-content:center;font-size:24px;background:var(--vscode-editor-inactiveSelectionBackground);cursor:pointer;" onclick="openAttachment('${att.url}')">📄</div>`
+                    }
+                    <div class="attachment-info">
+                      <a href="#" onclick="openAttachment('${
+                        att.url
+                      }')" class="attachment-link" title="${this.escapeHtml(
+                    att.filename
+                  )}">${this.escapeHtml(att.filename)}</a>
+                    </div>
+                  </div>
+                  `;
+                })
+                .join("")}
+            </div>
+          </div>
+        `
+            : ""
+        }
 
         ${
           context.acceptanceCriteria
@@ -618,14 +752,61 @@ export class IssueDetailPanel {
             vscode.postMessage({ command: 'addComment' });
           }
           
+          // 이미지 업데이트 메시지 리스너
+          window.addEventListener('message', event => {
+            const message = event.data;
+            if (message.command === 'updateImage') {
+              const imgs = document.querySelectorAll(\`img[data-url="\${message.url}"]\`);
+              imgs.forEach(img => {
+                img.src = message.src;
+              });
+              if (message.id) {
+                const mediaImgs = document.querySelectorAll(\`img[data-media-id="\${message.id}"]\`);
+                mediaImgs.forEach(img => {
+                  img.src = message.src;
+                });
+              }
+            }
+          });
+
+          // 초기 이미지 로딩 요청
+          (function() {
+            const attachments = ${JSON.stringify(context.attachments || [])};
+            if (attachments.length > 0) {
+              const images = attachments.filter(a => a.mimeType.startsWith('image/'));
+              if (images.length > 0) {
+                vscode.postMessage({ command: 'loadImages', attachments: images });
+              }
+            }
+          })();
+
           function openInBrowser() {
             vscode.postMessage({ command: 'openInBrowser' });
+          }
+          
+          function openAttachment(url) {
+            vscode.postMessage({ command: 'openAttachment', url: url });
           }
           
           function refresh() {
             vscode.postMessage({ command: 'refresh' });
           }
+
+          function showImagePreview(src) {
+            if (!src || src.includes('file-icons.js.org')) return;
+            const lightbox = document.getElementById('lightbox');
+            const img = document.getElementById('lightbox-img');
+            img.src = src;
+            lightbox.style.display = 'flex';
+          }
+
+          function hideLightbox() {
+            document.getElementById('lightbox').style.display = 'none';
+          }
         </script>
+        <div id="lightbox" class="lightbox" onclick="hideLightbox()">
+          <img id="lightbox-img" src="" onclick="event.stopPropagation()">
+        </div>
       </body>
       </html>
     `;

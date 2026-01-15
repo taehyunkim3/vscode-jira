@@ -277,7 +277,20 @@ export function registerCommands(
               const formatted = jiraClient.formatForAgent(agentContext);
 
               // 프롬프트 메시지 구성
-              const prompt = `다음 Jira 이슈를 분석하고, 필요한 코드 수정을 진행해주세요:\n\n${formatted}`;
+              const prompt = `다음 Jira 이슈를 분석하고, 필요한 코드 수정을 진행해주세요.
+작업이 완료되면 변경된 파일을 스테이징(git add)하고, 이슈 내용을 바탕으로 다음 형식에 맞춰 커밋 메시지를 제안해주세요 (실제 git commit은 하지 마세요):
+
+<commit_format>
+type: ${issueKey} 이슈 요약
+
+- 상세 변경 내용 1
+- 상세 변경 내용 2
+- 상세 변경 내용 3
+</commit_format>
+(type은 feat, fix, chore, refactor, docs, style, test 중 적절한 것을 선택하세요.)
+
+이슈 내용:
+${formatted}`;
 
               // 먼저 클립보드에 복사 (가장 확실한 방법)
               await vscode.env.clipboard.writeText(prompt);

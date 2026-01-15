@@ -1,13 +1,13 @@
-import * as vscode from 'vscode';
-import { JiraClient } from '../jira/client';
-import { JiraIssue, AgentIssueContext } from '../jira/types';
+import * as vscode from "vscode";
+import { JiraClient } from "../jira/client";
+import { JiraIssue, AgentIssueContext } from "../jira/types";
 
 /**
  * Jira 이슈 상세 정보를 Webview로 표시하는 패널
  */
 export class IssueDetailPanel {
   public static currentPanel: IssueDetailPanel | undefined;
-  private static readonly viewType = 'jiraIssueDetail';
+  private static readonly viewType = "jiraIssueDetail";
 
   private readonly panel: vscode.WebviewPanel;
   private readonly extensionUri: vscode.Uri;
@@ -25,7 +25,7 @@ export class IssueDetailPanel {
     this.jiraClient = jiraClient;
 
     this.panel.onDidDispose(() => this.dispose(), null, this.disposables);
-    
+
     this.panel.webview.onDidReceiveMessage(
       (message) => this.handleMessage(message),
       null,
@@ -53,7 +53,7 @@ export class IssueDetailPanel {
 
     const panel = vscode.window.createWebviewPanel(
       IssueDetailPanel.viewType,
-      'Jira Issue',
+      "Jira Issue",
       column || vscode.ViewColumn.One,
       {
         enableScripts: true,
@@ -81,7 +81,7 @@ export class IssueDetailPanel {
       const context = this.jiraClient.convertToAgentContext(this.currentIssue);
       this.panel.webview.html = this.getIssueHtml(context);
     } catch (error) {
-      const message = error instanceof Error ? error.message : 'Unknown error';
+      const message = error instanceof Error ? error.message : "Unknown error";
       this.panel.webview.html = this.getErrorHtml(message);
     }
   }
@@ -89,17 +89,134 @@ export class IssueDetailPanel {
   /**
    * Webview 메시지 핸들러
    */
-  private async handleMessage(message: { command: string; issueKey?: string }): Promise<void> {
-    if (message.command === 'copyForAgent') {
+  private async handleMessage(message: {
+    command: string;
+    issueKey?: string;
+    comment?: string;
+  }): Promise<void> {
+    if (message.command === "copyForAgent") {
       if (this.currentIssue) {
-        const context = this.jiraClient.convertToAgentContext(this.currentIssue);
+        const context = this.jiraClient.convertToAgentContext(
+          this.currentIssue
+        );
         const formatted = this.jiraClient.formatForAgent(context);
         await vscode.env.clipboard.writeText(formatted);
         vscode.window.showInformationMessage(
           `${this.currentIssue.key} 이슈 내용이 클립보드에 복사되었어요. AI 에이전트에게 붙여넣기 해주세요!`
         );
       }
-    } else if (message.command === 'openInBrowser') {
+    } else if (message.command === "sendToAgent") {
+      // AI 에이전트에게 직접 전송
+      if (this.currentIssue) {
+        const context = this.jiraClient.convertToAgentContext(
+          this.currentIssue
+        );
+        const formatted = this.jiraClient.formatForAgent(context);
+        const prompt = `다음 Jira 이슈를 분석하고, 필요한 코드 수정을 진행해주세요:\n\n${formatted}`;
+
+        try {
+          await vscode.commands.executeCommand("workbench.action.chat.open", {
+            query: prompt,
+          });
+          vscode.window.showInformationMessage(
+            `${this.currentIssue.key} 이슈가 AI 채팅에 전송되었어요!`
+          );
+        } catch {
+          await vscode.env.clipboard.writeText(prompt);
+          try {
+            await vscode.commands.executeCommand("workbench.action.chat.open");
+          } catch {
+            // 채팅 패널이 없는 경우
+          }
+          vscode.window.showInformationMessage(
+            `${this.currentIssue.key} 이슈가 클립보드에 복사되었어요! AI 채팅에 붙여넣기 해주세요.`
+          );
+        }
+      }
+    } else if (message.command === "changeStatus") {
+      // 상태 변경
+      if (this.currentIssue) {
+        try {
+          const transitions = await this.jiraClient.getTransitions(
+            this.currentIssue.key
+          );
+
+          if (transitions.length === 0) {
+            vscode.window.showWarningMessage("변경 가능한 상태가 없어요.");
+            return;
+          }
+
+          const selected = await vscode.window.showQuickPick(
+            transitions.map((t) => ({
+              label: t.name,
+              description: `→ ${t.to.name}`,
+              id: t.id,
+            })),
+            {
+              placeHolder: "변경할 상태를 선택하세요",
+            }
+          );
+
+          if (selected) {
+            await vscode.window.withProgress(
+              {
+                location: vscode.ProgressLocation.Notification,
+                title: `${this.currentIssue.key} 상태 변경 중...`,
+              },
+              async () => {
+                await this.jiraClient.transitionIssue(
+                  this.currentIssue!.key,
+                  selected.id
+                );
+              }
+            );
+            vscode.window.showInformationMessage(
+              `${this.currentIssue.key} 상태가 "${selected.label}"로 변경되었어요!`
+            );
+            // 상세페이지 새로고침
+            await this.showIssue(this.currentIssue.key);
+          }
+        } catch (error) {
+          const msg = error instanceof Error ? error.message : "Unknown error";
+          vscode.window.showErrorMessage(`상태 변경 실패: ${msg}`);
+        }
+      }
+    } else if (message.command === "addComment") {
+      // 댓글 추가
+      if (this.currentIssue) {
+        const comment = await vscode.window.showInputBox({
+          prompt: "댓글 내용을 입력하세요",
+          placeHolder: "댓글...",
+          validateInput: (value) => {
+            return value.trim() ? null : "댓글 내용을 입력해주세요";
+          },
+        });
+
+        if (comment) {
+          try {
+            await vscode.window.withProgress(
+              {
+                location: vscode.ProgressLocation.Notification,
+                title: `${this.currentIssue.key}에 댓글 추가 중...`,
+              },
+              async () => {
+                await this.jiraClient.addComment(
+                  this.currentIssue!.key,
+                  comment
+                );
+              }
+            );
+            vscode.window.showInformationMessage("댓글이 추가되었어요!");
+            // 상세페이지 새로고침
+            await this.showIssue(this.currentIssue.key);
+          } catch (error) {
+            const msg =
+              error instanceof Error ? error.message : "Unknown error";
+            vscode.window.showErrorMessage(`댓글 추가 실패: ${msg}`);
+          }
+        }
+      }
+    } else if (message.command === "openInBrowser") {
       if (this.currentIssue) {
         const config = this.jiraClient.getConfig();
         if (config) {
@@ -107,7 +224,7 @@ export class IssueDetailPanel {
           vscode.env.openExternal(vscode.Uri.parse(url));
         }
       }
-    } else if (message.command === 'refresh') {
+    } else if (message.command === "refresh") {
       if (this.currentIssue) {
         await this.showIssue(this.currentIssue.key);
       }
@@ -357,7 +474,10 @@ export class IssueDetailPanel {
           <div class="actions">
             <button class="secondary" onclick="refresh()">🔄 새로고침</button>
             <button class="secondary" onclick="openInBrowser()">🔗 브라우저에서 열기</button>
-            <button class="primary" onclick="copyForAgent()">📋 AI 에이전트용 복사</button>
+            <button class="secondary" onclick="changeStatus()">📊 상태 변경</button>
+            <button class="secondary" onclick="addComment()">💬 댓글 추가</button>
+            <button class="secondary" onclick="copyForAgent()">📋 복사</button>
+            <button class="primary" onclick="sendToAgent()">🚀 AI 에이전트에게 요청</button>
           </div>
         </div>
 
@@ -374,7 +494,9 @@ export class IssueDetailPanel {
           </div>
           <div class="meta-item">
             <span class="meta-label">Priority:</span>
-            <span class="badge ${this.getPriorityClass(context.priority)}">${this.escapeHtml(context.priority)}</span>
+            <span class="badge ${this.getPriorityClass(
+              context.priority
+            )}">${this.escapeHtml(context.priority)}</span>
           </div>
           <div class="meta-item">
             <span class="meta-label">Assignee:</span>
@@ -386,60 +508,116 @@ export class IssueDetailPanel {
           </div>
         </div>
 
-        ${context.labels.length > 0 ? `
+        ${
+          context.labels.length > 0
+            ? `
           <div class="section">
             <div class="section-title">Labels</div>
             <div class="labels">
-              ${context.labels.map((label) => `<span class="label">${this.escapeHtml(label)}</span>`).join('')}
+              ${context.labels
+                .map(
+                  (label) =>
+                    `<span class="label">${this.escapeHtml(label)}</span>`
+                )
+                .join("")}
             </div>
           </div>
-        ` : ''}
+        `
+            : ""
+        }
 
-        ${context.components.length > 0 ? `
+        ${
+          context.components.length > 0
+            ? `
           <div class="section">
             <div class="section-title">Components</div>
             <div class="labels">
-              ${context.components.map((comp) => `<span class="label">${this.escapeHtml(comp)}</span>`).join('')}
+              ${context.components
+                .map(
+                  (comp) =>
+                    `<span class="label">${this.escapeHtml(comp)}</span>`
+                )
+                .join("")}
             </div>
           </div>
-        ` : ''}
+        `
+            : ""
+        }
 
         <div class="section">
           <div class="section-title">Description</div>
-          <div class="description">${this.escapeHtml(context.description) || '<em>설명이 없어요</em>'}</div>
+          <div class="description">${
+            this.escapeHtml(context.description) || "<em>설명이 없어요</em>"
+          }</div>
         </div>
 
-        ${context.acceptanceCriteria ? `
+        ${
+          context.acceptanceCriteria
+            ? `
           <div class="section">
             <div class="section-title">Acceptance Criteria</div>
-            <div class="description">${this.escapeHtml(context.acceptanceCriteria)}</div>
+            <div class="description">${this.escapeHtml(
+              context.acceptanceCriteria
+            )}</div>
           </div>
-        ` : ''}
+        `
+            : ""
+        }
 
-        ${context.subtasks.length > 0 ? `
+        ${
+          context.subtasks.length > 0
+            ? `
           <div class="section">
-            <div class="section-title">Subtasks (${context.subtasks.length})</div>
-            ${context.subtasks.map((st) => `<div class="linked-item">${this.escapeHtml(st)}</div>`).join('')}
+            <div class="section-title">Subtasks (${
+              context.subtasks.length
+            })</div>
+            ${context.subtasks
+              .map(
+                (st) => `<div class="linked-item">${this.escapeHtml(st)}</div>`
+              )
+              .join("")}
           </div>
-        ` : ''}
+        `
+            : ""
+        }
 
-        ${context.linkedIssues.length > 0 ? `
+        ${
+          context.linkedIssues.length > 0
+            ? `
           <div class="section">
-            <div class="section-title">Linked Issues (${context.linkedIssues.length})</div>
-            ${context.linkedIssues.map((li) => `<div class="linked-item">${this.escapeHtml(li)}</div>`).join('')}
+            <div class="section-title">Linked Issues (${
+              context.linkedIssues.length
+            })</div>
+            ${context.linkedIssues
+              .map(
+                (li) => `<div class="linked-item">${this.escapeHtml(li)}</div>`
+              )
+              .join("")}
           </div>
-        ` : ''}
+        `
+            : ""
+        }
 
-        ${context.comments.length > 0 ? `
+        ${
+          context.comments.length > 0
+            ? `
           <div class="section">
-            <div class="section-title">Comments (${context.comments.length})</div>
-            ${context.comments.map((comment) => `
+            <div class="section-title">Comments (${
+              context.comments.length
+            })</div>
+            ${context.comments
+              .map(
+                (comment) => `
               <div class="comment">
                 <div class="comment-body">${this.escapeHtml(comment)}</div>
               </div>
-            `).join('')}
+            `
+              )
+              .join("")}
           </div>
-        ` : ''}
+        `
+            : ""
+        }
 
         <div class="copy-hint">
           <p>💡 <strong>Tip:</strong> "AI 에이전트용 복사" 버튼을 클릭하면 이 이슈 내용이 AI가 읽기 좋은 형식으로 클립보드에 복사돼요. 
@@ -451,6 +629,18 @@ export class IssueDetailPanel {
           
           function copyForAgent() {
             vscode.postMessage({ command: 'copyForAgent' });
+          }
+          
+          function sendToAgent() {
+            vscode.postMessage({ command: 'sendToAgent' });
+          }
+          
+          function changeStatus() {
+            vscode.postMessage({ command: 'changeStatus' });
+          }
+          
+          function addComment() {
+            vscode.postMessage({ command: 'addComment' });
           }
           
           function openInBrowser() {
@@ -468,22 +658,26 @@ export class IssueDetailPanel {
 
   private getPriorityClass(priority: string): string {
     const lowerPriority = priority.toLowerCase();
-    if (lowerPriority.includes('high') || lowerPriority.includes('highest') || lowerPriority.includes('critical')) {
-      return 'priority-high';
+    if (
+      lowerPriority.includes("high") ||
+      lowerPriority.includes("highest") ||
+      lowerPriority.includes("critical")
+    ) {
+      return "priority-high";
     }
-    if (lowerPriority.includes('medium') || lowerPriority.includes('normal')) {
-      return 'priority-medium';
+    if (lowerPriority.includes("medium") || lowerPriority.includes("normal")) {
+      return "priority-medium";
     }
-    return 'priority-low';
+    return "priority-low";
   }
 
   private escapeHtml(text: string): string {
     return text
-      .replace(/&/g, '&amp;')
-      .replace(/</g, '&lt;')
-      .replace(/>/g, '&gt;')
-      .replace(/"/g, '&quot;')
-      .replace(/'/g, '&#039;');
+      .replace(/&/g, "&amp;")
+      .replace(/</g, "&lt;")
+      .replace(/>/g, "&gt;")
+      .replace(/"/g, "&quot;")
+      .replace(/'/g, "&#039;");
   }
 
   public dispose(): void {

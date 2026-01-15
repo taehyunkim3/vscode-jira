@@ -94,8 +94,35 @@ export class JiraIssueTreeProvider
 
   private issues: JiraIssue[] = [];
   private isLoading = false;
+  private statusFilter: string | null = null;
 
   constructor(private readonly jiraClient: JiraClient) {}
+
+  /**
+   * 상태 필터 설정
+   */
+  setStatusFilter(status: string | null): void {
+    this.statusFilter = status;
+    this._onDidChangeTreeData.fire();
+  }
+
+  /**
+   * 현재 상태 필터 반환
+   */
+  getStatusFilter(): string | null {
+    return this.statusFilter;
+  }
+
+  /**
+   * 사용 가능한 상태 목록 반환
+   */
+  getAvailableStatuses(): string[] {
+    const statuses = new Set<string>();
+    for (const issue of this.issues) {
+      statuses.add(issue.fields.status.name);
+    }
+    return Array.from(statuses).sort();
+  }
 
   /**
    * 이슈 목록 새로고침
@@ -139,8 +166,17 @@ export class JiraIssueTreeProvider
       return Promise.resolve([]);
     }
 
+    let filteredIssues = this.issues;
+
+    // 상태 필터 적용
+    if (this.statusFilter) {
+      filteredIssues = this.issues.filter(
+        (issue) => issue.fields.status.name === this.statusFilter
+      );
+    }
+
     return Promise.resolve(
-      this.issues.map(
+      filteredIssues.map(
         (issue) =>
           new JiraIssueTreeItem(issue, vscode.TreeItemCollapsibleState.None)
       )

@@ -7,10 +7,10 @@ export interface JiraUser {
   displayName: string;
   emailAddress?: string;
   avatarUrls?: {
-    '48x48': string;
-    '24x24': string;
-    '16x16': string;
-    '32x32': string;
+    "48x48": string;
+    "24x24": string;
+    "16x16": string;
+    "32x32": string;
   };
 }
 
@@ -43,7 +43,7 @@ export interface JiraProject {
   key: string;
   name: string;
   avatarUrls?: {
-    '48x48': string;
+    "48x48": string;
   };
 }
 
@@ -152,6 +152,19 @@ export interface JiraSearchResult {
   maxResults: number;
   total: number;
   issues: JiraIssue[];
+}
+
+/**
+ * Jira 이슈 상태 전환 (Transition)
+ */
+export interface JiraTransition {
+  id: string;
+  name: string;
+  to: JiraStatus;
+}
+
+export interface JiraTransitionsResult {
+  transitions: JiraTransition[];
 }
 
 export interface JiraConfig {

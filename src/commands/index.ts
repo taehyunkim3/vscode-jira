@@ -320,4 +320,64 @@ export function registerCommands(
       }
     )
   );
+
+  // 상태별 필터링
+  context.subscriptions.push(
+    vscode.commands.registerCommand("jira.filterByStatus", async () => {
+      const statuses = issueTreeProvider.getAvailableStatuses();
+
+      if (statuses.length === 0) {
+        vscode.window.showWarningMessage(
+          "필터링할 이슈가 없어요. 먼저 이슈 목록을 불러와주세요."
+        );
+        return;
+      }
+
+      const currentFilter = issueTreeProvider.getStatusFilter();
+      const items = [
+        {
+          label: "$(circle-slash) 전체 보기",
+          description: currentFilter ? "" : "(현재)",
+          status: null as string | null,
+        },
+        ...statuses.map((status) => ({
+          label: `$(tag) ${status}`,
+          description: currentFilter === status ? "(현재)" : "",
+          status: status as string | null,
+        })),
+      ];
+
+      const selected = await vscode.window.showQuickPick(items, {
+        placeHolder: "필터링할 상태를 선택하세요",
+      });
+
+      if (selected) {
+        issueTreeProvider.setStatusFilter(selected.status);
+        // 필터 활성화 상태 context 업데이트
+        await vscode.commands.executeCommand(
+          "setContext",
+          "jira.filterActive",
+          selected.status !== null
+        );
+        if (selected.status) {
+          vscode.window.showInformationMessage(
+            `"${selected.status}" 상태로 필터링되었어요.`
+          );
+        }
+      }
+    })
+  );
+
+  // 필터 해제
+  context.subscriptions.push(
+    vscode.commands.registerCommand("jira.clearFilter", async () => {
+      issueTreeProvider.setStatusFilter(null);
+      await vscode.commands.executeCommand(
+        "setContext",
+        "jira.filterActive",
+        false
+      );
+      vscode.window.showInformationMessage("필터가 해제되었어요.");
+    })
+  );
 }

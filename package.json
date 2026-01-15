@@ -45,6 +45,16 @@
         "command": "jira.refreshIssues",
         "title": "Jira: Refresh Issues",
         "icon": "$(refresh)"
+      },
+      {
+        "command": "jira.filterByStatus",
+        "title": "Jira: Filter by Status",
+        "icon": "$(filter)"
+      },
+      {
+        "command": "jira.clearFilter",
+        "title": "Jira: Clear Filter",
+        "icon": "$(close)"
       }
     ],
     "configuration": {
@@ -91,6 +101,16 @@
     },
     "menus": {
       "view/title": [
+        {
+          "command": "jira.filterByStatus",
+          "when": "view == jira.issueList",
+          "group": "navigation"
+        },
+        {
+          "command": "jira.clearFilter",
+          "when": "view == jira.issueList && jira.filterActive",
+          "group": "navigation"
+        },
         {
           "command": "jira.refreshIssues",
           "when": "view == jira.issueList",

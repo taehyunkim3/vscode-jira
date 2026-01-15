@@ -6,6 +6,8 @@ import {
   JiraDocumentNode,
   AgentIssueContext,
   JiraComment,
+  JiraTransition,
+  JiraTransitionsResult,
 } from "./types";
 
 /**
@@ -184,6 +186,59 @@ export class JiraClient {
   ): Promise<JiraSearchResult> {
     const jql = `project = ${projectKey} AND resolution = Unresolved ORDER BY updated DESC`;
     return this.searchIssues(jql, maxResults);
+  }
+
+  /**
+   * 이슈에 가능한 상태 전환(Transition) 목록 조회
+   */
+  async getTransitions(issueKey: string): Promise<JiraTransition[]> {
+    const result = await this.request<JiraTransitionsResult>(
+      `/issue/${issueKey}/transitions`
+    );
+    return result.transitions;
+  }
+
+  /**
+   * 이슈 상태 변경 (Transition 수행)
+   */
+  async transitionIssue(issueKey: string, transitionId: string): Promise<void> {
+    await this.request(`/issue/${issueKey}/transitions`, {
+      method: "POST",
+      body: JSON.stringify({
+        transition: {
+          id: transitionId,
+        },
+      }),
+    });
+  }
+
+  /**
+   * 이슈에 댓글 추가
+   */
+  async addComment(issueKey: string, body: string): Promise<void> {
+    // Atlassian Document Format (ADF)으로 댓글 작성
+    const adfBody = {
+      version: 1,
+      type: "doc",
+      content: [
+        {
+          type: "paragraph",
+          content: [
+            {
+              type: "text",
+              text: body,
+            },
+          ],
+        },
+      ],
+    };
+
+    await this.request(`/issue/${issueKey}/comment`, {
+      method: "POST",
+      body: JSON.stringify({
+        body: adfBody,
+      }),
+    });
   }
 
   /**

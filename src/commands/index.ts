@@ -370,36 +370,35 @@ ${formatted}`;
         return;
       }
 
-      const currentFilter = issueTreeProvider.getStatusFilter();
-      const items = [
-        {
-          label: "$(circle-slash) 전체 보기",
-          description: currentFilter ? "" : "(현재)",
-          status: null as string | null,
-        },
-        ...statuses.map((status) => ({
-          label: `$(tag) ${status}`,
-          description: currentFilter === status ? "(현재)" : "",
-          status: status as string | null,
-        })),
-      ];
+      const currentFilters = issueTreeProvider.getStatusFilters();
+      const items = statuses.map((status) => ({
+        label: status,
+        picked: currentFilters.includes(status),
+      }));
 
       const selected = await vscode.window.showQuickPick(items, {
-        placeHolder: "필터링할 상태를 선택하세요",
+        placeHolder: "필터링할 상태를 선택하세요 (다중 선택 가능)",
+        canPickMany: true,
       });
 
-      if (selected) {
-        issueTreeProvider.setStatusFilter(selected.status);
+      if (selected !== undefined) {
+        // 선택된 항목이 없으면(빈 배열) 전체 보기로 간주
+        const selectedStatuses = selected.map((item) => item.label);
+        issueTreeProvider.setStatusFilters(selectedStatuses);
+
         // 필터 활성화 상태 context 업데이트
         await vscode.commands.executeCommand(
           "setContext",
           "jira.filterActive",
-          selected.status !== null
+          selectedStatuses.length > 0
         );
-        if (selected.status) {
+
+        if (selectedStatuses.length > 0) {
           vscode.window.showInformationMessage(
-            `"${selected.status}" 상태로 필터링되었어요.`
+            `${selectedStatuses.length}개 상태로 필터링되었어요.`
           );
+        } else {
+          vscode.window.showInformationMessage("전체 상태를 표시해요.");
         }
       }
     })
@@ -408,7 +407,7 @@ ${formatted}`;
   // 필터 해제
   context.subscriptions.push(
     vscode.commands.registerCommand("jira.clearFilter", async () => {
-      issueTreeProvider.setStatusFilter(null);
+      issueTreeProvider.setStatusFilters([]);
       await vscode.commands.executeCommand(
         "setContext",
         "jira.filterActive",

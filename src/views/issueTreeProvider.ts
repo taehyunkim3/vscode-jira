@@ -47,37 +47,64 @@ export class JiraIssueTreeItem extends vscode.TreeItem {
   }
 
   private getIconPath(): vscode.ThemeIcon {
-    const typeName = this.issue.fields.issuetype.name.toLowerCase();
+    const statusName = this.issue.fields.status.name.toLowerCase();
 
-    if (typeName.includes("bug")) {
-      return new vscode.ThemeIcon("bug", new vscode.ThemeColor("charts.red"));
-    }
-    if (typeName.includes("story")) {
+    // 상태에 따른 색상 구분 (Chip 효과)
+    // To Do / Open -> Blue/Grey
+    if (
+      statusName.includes("to do") ||
+      statusName.includes("open") ||
+      statusName.includes("backlog")
+    ) {
       return new vscode.ThemeIcon(
-        "bookmark",
-        new vscode.ThemeColor("charts.green")
-      );
-    }
-    if (typeName.includes("task")) {
-      return new vscode.ThemeIcon(
-        "check",
+        "circle-outline",
         new vscode.ThemeColor("charts.blue")
       );
     }
-    if (typeName.includes("epic")) {
+
+    // In Progress -> Yellow/Orange
+    if (
+      statusName.includes("in progress") ||
+      statusName.includes("doing") ||
+      statusName.includes("진행")
+    ) {
       return new vscode.ThemeIcon(
-        "zap",
-        new vscode.ThemeColor("charts.purple")
-      );
-    }
-    if (typeName.includes("subtask") || typeName.includes("sub-task")) {
-      return new vscode.ThemeIcon(
-        "git-commit",
+        "circle-filled",
         new vscode.ThemeColor("charts.yellow")
       );
     }
 
-    return new vscode.ThemeIcon("issues");
+    // Done / Closed -> Green
+    if (
+      statusName.includes("done") ||
+      statusName.includes("closed") ||
+      statusName.includes("완료") ||
+      statusName.includes("resolved")
+    ) {
+      return new vscode.ThemeIcon(
+        "pass-filled",
+        new vscode.ThemeColor("charts.green")
+      );
+    }
+
+    // Blocked / Review -> Red/Purple
+    if (statusName.includes("block") || statusName.includes("hold")) {
+      return new vscode.ThemeIcon("stop", new vscode.ThemeColor("charts.red"));
+    }
+
+    if (statusName.includes("review") || statusName.includes("qa")) {
+      return new vscode.ThemeIcon(
+        "eye",
+        new vscode.ThemeColor("charts.purple")
+      );
+    }
+
+    // 기본 - 이슈 타입 아이콘 유지하되 색상은 회색
+    const typeName = this.issue.fields.issuetype.name.toLowerCase();
+    if (typeName.includes("bug")) return new vscode.ThemeIcon("bug");
+    if (typeName.includes("story")) return new vscode.ThemeIcon("bookmark");
+
+    return new vscode.ThemeIcon("circle-outline");
   }
 }
 
@@ -92,19 +119,37 @@ export type AssigneeFilterType =
   | { accountId: string; displayName: string }; // 특정 사용자
 
 /**
+ * Jira 상태 그룹 (폴더 역할)
+ */
+export class JiraStatusGroupTreeItem extends vscode.TreeItem {
+  constructor(
+    public readonly statusName: string,
+    public readonly count: number,
+    public readonly collapsibleState: vscode.TreeItemCollapsibleState
+  ) {
+    super(statusName, collapsibleState);
+    this.label = statusName;
+    this.description = `${count} items`;
+    this.contextValue = "jiraStatusGroup";
+    this.iconPath = new vscode.ThemeIcon("tag");
+  }
+}
+
+/**
  * Jira 이슈 목록을 사이드바에 표시하는 TreeDataProvider
  */
 export class JiraIssueTreeProvider
-  implements vscode.TreeDataProvider<JiraIssueTreeItem>
+  implements
+    vscode.TreeDataProvider<JiraIssueTreeItem | JiraStatusGroupTreeItem>
 {
   private _onDidChangeTreeData = new vscode.EventEmitter<
-    JiraIssueTreeItem | undefined | null | void
+    JiraIssueTreeItem | JiraStatusGroupTreeItem | undefined | null | void
   >();
   readonly onDidChangeTreeData = this._onDidChangeTreeData.event;
 
   private issues: JiraIssue[] = [];
   private isLoading = false;
-  private statusFilter: string | null = null;
+  private statusFilters: Set<string> = new Set();
   private projectFilter: string | null = null;
   private assigneeFilter: AssigneeFilterType = "mine";
 
@@ -153,18 +198,18 @@ export class JiraIssueTreeProvider
   }
 
   /**
-   * 상태 필터 설정
+   * 상태 필터 설정 (다중 선택)
    */
-  setStatusFilter(status: string | null): void {
-    this.statusFilter = status;
+  setStatusFilters(statuses: string[]): void {
+    this.statusFilters = new Set(statuses);
     this._onDidChangeTreeData.fire();
   }
 
   /**
-   * 현재 상태 필터 반환
+   * 현재 상태 필터 목록 반환
    */
-  getStatusFilter(): string | null {
-    return this.statusFilter;
+  getStatusFilters(): string[] {
+    return Array.from(this.statusFilters);
   }
 
   /**
@@ -260,24 +305,67 @@ export class JiraIssueTreeProvider
     }
   }
 
-  getTreeItem(element: JiraIssueTreeItem): vscode.TreeItem {
+  getTreeItem(
+    element: JiraIssueTreeItem | JiraStatusGroupTreeItem
+  ): vscode.TreeItem {
     return element;
   }
 
-  getChildren(): Thenable<JiraIssueTreeItem[]> {
+  getChildren(
+    element?: JiraIssueTreeItem | JiraStatusGroupTreeItem
+  ): Thenable<(JiraIssueTreeItem | JiraStatusGroupTreeItem)[]> {
     if (!this.jiraClient.isConfigured()) {
       return Promise.resolve([]);
     }
 
-    let filteredIssues = this.issues;
-
-    // 상태 필터 적용 (클라이언트 사이드)
-    if (this.statusFilter) {
-      filteredIssues = this.issues.filter(
-        (issue) => issue.fields.status.name === this.statusFilter
+    // 그룹화된 상태 폴더 내부의 이슈들 반환
+    if (element instanceof JiraStatusGroupTreeItem) {
+      const statusName = element.statusName;
+      const issuesInGroup = this.issues.filter(
+        (issue) => issue.fields.status.name === statusName
+      );
+      return Promise.resolve(
+        issuesInGroup.map(
+          (issue) =>
+            new JiraIssueTreeItem(issue, vscode.TreeItemCollapsibleState.None)
+        )
       );
     }
 
+    // 최상위 목록 (루트)
+    let filteredIssues = this.issues;
+
+    // 상태 필터 적용
+    if (this.statusFilters.size > 0) {
+      filteredIssues = this.issues.filter((issue) =>
+        this.statusFilters.has(issue.fields.status.name)
+      );
+    }
+
+    // 필터가 2개 이상 선택된 경우: 상태별 그룹화
+    if (this.statusFilters.size >= 2) {
+      const groups = new Map<string, number>();
+      for (const issue of filteredIssues) {
+        const status = issue.fields.status.name;
+        groups.set(status, (groups.get(status) || 0) + 1);
+      }
+
+      const groupItems: JiraStatusGroupTreeItem[] = [];
+      const sortedStatuses = Array.from(groups.keys()).sort();
+
+      for (const status of sortedStatuses) {
+        groupItems.push(
+          new JiraStatusGroupTreeItem(
+            status,
+            groups.get(status)!,
+            vscode.TreeItemCollapsibleState.Expanded
+          )
+        );
+      }
+      return Promise.resolve(groupItems);
+    }
+
+    // 필터가 없거나 1개만 선택된 경우: 플랫 리스트 (기존 방식)
     return Promise.resolve(
       filteredIssues.map(
         (issue) =>

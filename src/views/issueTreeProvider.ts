@@ -13,7 +13,8 @@ export class JiraIssueTreeItem extends vscode.TreeItem {
     super(issue.key, collapsibleState);
 
     this.label = `${issue.key}`;
-    this.description = issue.fields.summary;
+    // 상태 이름을 description 앞에 텍스트로 명시 ([Status] Summary)
+    this.description = `[${issue.fields.status.name}] ${issue.fields.summary}`;
     this.tooltip = this.createTooltip();
     this.contextValue = "jiraIssue";
 

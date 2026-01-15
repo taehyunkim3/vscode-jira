@@ -1,0 +1,109 @@
+{
+  "name": "jira-cursor-extension",
+  "displayName": "Jira for Cursor",
+  "description": "Jira 카드 내용을 불러와 AI 에이전트가 자동으로 코드를 수정할 수 있도록 도와주는 익스텐션",
+  "version": "0.1.0",
+  "publisher": "your-publisher-name",
+  "engines": {
+    "vscode": "^1.85.0"
+  },
+  "categories": [
+    "Other"
+  ],
+  "activationEvents": [
+    "onStartupFinished"
+  ],
+  "main": "./out/extension.js",
+  "contributes": {
+    "commands": [
+      {
+        "command": "jira.fetchIssue",
+        "title": "Jira: Fetch Issue"
+      },
+      {
+        "command": "jira.fetchIssueById",
+        "title": "Jira: Fetch Issue by ID"
+      },
+      {
+        "command": "jira.copyIssueForAgent",
+        "title": "Jira: Copy Issue for AI Agent"
+      },
+      {
+        "command": "jira.listMyIssues",
+        "title": "Jira: List My Issues"
+      },
+      {
+        "command": "jira.configure",
+        "title": "Jira: Configure Connection"
+      }
+    ],
+    "configuration": {
+      "title": "Jira for Cursor",
+      "properties": {
+        "jira.baseUrl": {
+          "type": "string",
+          "default": "",
+          "description": "Jira 인스턴스 URL (예: https://your-domain.atlassian.net)"
+        },
+        "jira.email": {
+          "type": "string",
+          "default": "",
+          "description": "Jira 로그인 이메일"
+        },
+        "jira.apiToken": {
+          "type": "string",
+          "default": "",
+          "description": "Jira API 토큰 (https://id.atlassian.com/manage-profile/security/api-tokens 에서 생성)"
+        },
+        "jira.defaultProject": {
+          "type": "string",
+          "default": "",
+          "description": "기본 프로젝트 키 (예: PROJ)"
+        }
+      }
+    },
+    "viewsContainers": {
+      "activitybar": [
+        {
+          "id": "jira-sidebar",
+          "title": "Jira",
+          "icon": "resources/jira-icon.svg"
+        }
+      ]
+    },
+    "views": {
+      "jira-sidebar": [
+        {
+          "id": "jira.issueList",
+          "name": "My Issues"
+        }
+      ]
+    },
+    "menus": {
+      "view/item/context": [
+        {
+          "command": "jira.copyIssueForAgent",
+          "when": "view == jira.issueList"
+        }
+      ]
+    }
+  },
+  "scripts": {
+    "vscode:prepublish": "npm run compile",
+    "compile": "tsc -p ./",
+    "watch": "tsc -watch -p ./",
+    "lint": "eslint src --ext ts",
+    "pretest": "npm run compile"
+  },
+  "devDependencies": {
+    "@types/node": "^20.10.0",
+    "@types/vscode": "^1.85.0",
+    "@typescript-eslint/eslint-plugin": "^6.13.0",
+    "@typescript-eslint/parser": "^6.13.0",
+    "eslint": "^8.54.0",
+    "typescript": "^5.3.0"
+  },
+  "dependencies": {
+    "node-fetch": "^2.7.0"
+  }
+}

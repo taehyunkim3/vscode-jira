@@ -1,0 +1,212 @@
+import * as vscode from 'vscode';
+import { JiraClient } from '../jira/client';
+import { JiraIssueTreeProvider } from '../views/issueTreeProvider';
+import { IssueDetailPanel } from '../views/issueDetailPanel';
+
+/**
+ * 모든 커맨드 등록
+ */
+export function registerCommands(
+  context: vscode.ExtensionContext,
+  jiraClient: JiraClient,
+  issueTreeProvider: JiraIssueTreeProvider
+): void {
+  // Jira 설정 커맨드
+  context.subscriptions.push(
+    vscode.commands.registerCommand('jira.configure', async () => {
+      const config = vscode.workspace.getConfiguration('jira');
+
+      const baseUrl = await vscode.window.showInputBox({
+        prompt: 'Jira 인스턴스 URL을 입력하세요',
+        placeHolder: 'https://your-domain.atlassian.net',
+        value: config.get('baseUrl', ''),
+      });
+
+      if (baseUrl === undefined) {
+        return;
+      }
+
+      const email = await vscode.window.showInputBox({
+        prompt: 'Jira 로그인 이메일을 입력하세요',
+        placeHolder: 'your-email@example.com',
+        value: config.get('email', ''),
+      });
+
+      if (email === undefined) {
+        return;
+      }
+
+      const apiToken = await vscode.window.showInputBox({
+        prompt: 'Jira API 토큰을 입력하세요 (https://id.atlassian.com/manage-profile/security/api-tokens)',
+        password: true,
+        value: config.get('apiToken', ''),
+      });
+
+      if (apiToken === undefined) {
+        return;
+      }
+
+      const defaultProject = await vscode.window.showInputBox({
+        prompt: '기본 프로젝트 키를 입력하세요 (선택사항)',
+        placeHolder: 'PROJ',
+        value: config.get('defaultProject', ''),
+      });
+
+      // 설정 저장
+      await config.update('baseUrl', baseUrl, vscode.ConfigurationTarget.Global);
+      await config.update('email', email, vscode.ConfigurationTarget.Global);
+      await config.update('apiToken', apiToken, vscode.ConfigurationTarget.Global);
+      if (defaultProject) {
+        await config.update('defaultProject', defaultProject, vscode.ConfigurationTarget.Global);
+      }
+
+      // 클라이언트 설정 다시 로드
+      jiraClient.loadConfig();
+
+      vscode.window.showInformationMessage('Jira 설정이 완료되었어요!');
+
+      // 이슈 목록 새로고침
+      await issueTreeProvider.refresh();
+    })
+  );
+
+  // 이슈 ID로 가져오기 커맨드
+  context.subscriptions.push(
+    vscode.commands.registerCommand('jira.fetchIssueById', async () => {
+      if (!jiraClient.isConfigured()) {
+        const action = await vscode.window.showWarningMessage(
+          'Jira 설정이 필요해요.',
+          '설정하기'
+        );
+        if (action === '설정하기') {
+          await vscode.commands.executeCommand('jira.configure');
+        }
+        return;
+      }
+
+      const issueKey = await vscode.window.showInputBox({
+        prompt: '이슈 키를 입력하세요 (예: PROJ-123)',
+        placeHolder: 'PROJ-123',
+      });
+
+      if (!issueKey) {
+        return;
+      }
+
+      await vscode.commands.executeCommand('jira.showIssueDetail', issueKey);
+    })
+  );
+
+  // 이슈 가져오기 (Quick Pick)
+  context.subscriptions.push(
+    vscode.commands.registerCommand('jira.fetchIssue', async () => {
+      if (!jiraClient.isConfigured()) {
+        const action = await vscode.window.showWarningMessage(
+          'Jira 설정이 필요해요.',
+          '설정하기'
+        );
+        if (action === '설정하기') {
+          await vscode.commands.executeCommand('jira.configure');
+        }
+        return;
+      }
+
+      const quickPick = vscode.window.createQuickPick();
+      quickPick.placeholder = '이슈를 검색하세요 (JQL 또는 이슈 키)';
+      quickPick.matchOnDescription = true;
+      quickPick.matchOnDetail = true;
+
+      // 초기 목록 로드 (내 이슈)
+      quickPick.busy = true;
+      try {
+        const result = await jiraClient.getMyIssues(20);
+        quickPick.items = result.issues.map((issue) => ({
+          label: issue.key,
+          description: issue.fields.summary,
+          detail: `${issue.fields.issuetype.name} | ${issue.fields.status.name} | ${issue.fields.priority?.name || 'No Priority'}`,
+        }));
+      } catch {
+        vscode.window.showErrorMessage('이슈 목록을 불러오는데 실패했어요.');
+      }
+      quickPick.busy = false;
+
+      quickPick.onDidAccept(async () => {
+        const selected = quickPick.selectedItems[0];
+        if (selected) {
+          quickPick.hide();
+          await vscode.commands.executeCommand('jira.showIssueDetail', selected.label);
+        }
+      });
+
+      quickPick.show();
+    })
+  );
+
+  // 이슈 상세 보기
+  context.subscriptions.push(
+    vscode.commands.registerCommand('jira.showIssueDetail', async (issueKey: string) => {
+      const panel = IssueDetailPanel.createOrShow(context.extensionUri, jiraClient);
+      await panel.showIssue(issueKey);
+    })
+  );
+
+  // AI 에이전트용 복사
+  context.subscriptions.push(
+    vscode.commands.registerCommand('jira.copyIssueForAgent', async (item?: { issue?: { key: string } }) => {
+      if (!jiraClient.isConfigured()) {
+        vscode.window.showWarningMessage('Jira 설정이 필요해요.');
+        return;
+      }
+
+      let issueKey: string | undefined;
+
+      if (item?.issue) {
+        issueKey = item.issue.key;
+      } else {
+        issueKey = await vscode.window.showInputBox({
+          prompt: '복사할 이슈 키를 입력하세요',
+          placeHolder: 'PROJ-123',
+        });
+      }
+
+      if (!issueKey) {
+        return;
+      }
+
+      try {
+        vscode.window.withProgress(
+          {
+            location: vscode.ProgressLocation.Notification,
+            title: `${issueKey} 이슈 내용을 가져오는 중...`,
+          },
+          async () => {
+            const issue = await jiraClient.getIssue(issueKey);
+            const context = jiraClient.convertToAgentContext(issue);
+            const formatted = jiraClient.formatForAgent(context);
+            await vscode.env.clipboard.writeText(formatted);
+            vscode.window.showInformationMessage(
+              `${issueKey} 이슈 내용이 클립보드에 복사되었어요! AI 채팅에 붙여넣기 해주세요.`
+            );
+          }
+        );
+      } catch (error) {
+        const message = error instanceof Error ? error.message : 'Unknown error';
+        vscode.window.showErrorMessage(`이슈를 가져오는데 실패했어요: ${message}`);
+      }
+    })
+  );
+
+  // 내 이슈 목록
+  context.subscriptions.push(
+    vscode.commands.registerCommand('jira.listMyIssues', async () => {
+      await issueTreeProvider.refresh();
+    })
+  );
+
+  // 이슈 목록 새로고침
+  context.subscriptions.push(
+    vscode.commands.registerCommand('jira.refreshIssues', async () => {
+      await issueTreeProvider.refresh();
+    })
+  );
+}

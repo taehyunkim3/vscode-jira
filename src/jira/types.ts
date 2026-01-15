@@ -1,0 +1,184 @@
+/**
+ * Jira API 관련 타입 정의
+ */
+
+export interface JiraUser {
+  accountId: string;
+  displayName: string;
+  emailAddress?: string;
+  avatarUrls?: {
+    '48x48': string;
+    '24x24': string;
+    '16x16': string;
+    '32x32': string;
+  };
+}
+
+export interface JiraStatus {
+  id: string;
+  name: string;
+  statusCategory: {
+    id: number;
+    key: string;
+    name: string;
+  };
+}
+
+export interface JiraPriority {
+  id: string;
+  name: string;
+  iconUrl?: string;
+}
+
+export interface JiraIssueType {
+  id: string;
+  name: string;
+  description?: string;
+  iconUrl?: string;
+  subtask: boolean;
+}
+
+export interface JiraProject {
+  id: string;
+  key: string;
+  name: string;
+  avatarUrls?: {
+    '48x48': string;
+  };
+}
+
+export interface JiraComment {
+  id: string;
+  author: JiraUser;
+  body: string | JiraDocumentNode;
+  created: string;
+  updated: string;
+}
+
+export interface JiraDocumentNode {
+  type: string;
+  content?: JiraDocumentNode[];
+  text?: string;
+  marks?: { type: string }[];
+  attrs?: Record<string, unknown>;
+}
+
+export interface JiraAttachment {
+  id: string;
+  filename: string;
+  mimeType: string;
+  size: number;
+  created: string;
+  author: JiraUser;
+  content: string;
+}
+
+export interface JiraIssueLink {
+  id: string;
+  type: {
+    id: string;
+    name: string;
+    inward: string;
+    outward: string;
+  };
+  inwardIssue?: JiraLinkedIssue;
+  outwardIssue?: JiraLinkedIssue;
+}
+
+export interface JiraLinkedIssue {
+  id: string;
+  key: string;
+  fields: {
+    summary: string;
+    status: JiraStatus;
+    issuetype: JiraIssueType;
+  };
+}
+
+export interface JiraSubtask {
+  id: string;
+  key: string;
+  fields: {
+    summary: string;
+    status: JiraStatus;
+    issuetype: JiraIssueType;
+  };
+}
+
+export interface JiraIssueFields {
+  summary: string;
+  description: string | JiraDocumentNode | null;
+  status: JiraStatus;
+  priority?: JiraPriority;
+  issuetype: JiraIssueType;
+  project: JiraProject;
+  assignee?: JiraUser | null;
+  reporter?: JiraUser;
+  created: string;
+  updated: string;
+  labels?: string[];
+  components?: { id: string; name: string }[];
+  fixVersions?: { id: string; name: string }[];
+  comment?: {
+    comments: JiraComment[];
+    total: number;
+  };
+  attachment?: JiraAttachment[];
+  issuelinks?: JiraIssueLink[];
+  subtasks?: JiraSubtask[];
+  parent?: {
+    id: string;
+    key: string;
+    fields: {
+      summary: string;
+      status: JiraStatus;
+      issuetype: JiraIssueType;
+    };
+  };
+  // 커스텀 필드를 위한 인덱스 시그니처
+  [key: string]: unknown;
+}
+
+export interface JiraIssue {
+  id: string;
+  key: string;
+  self: string;
+  fields: JiraIssueFields;
+}
+
+export interface JiraSearchResult {
+  expand?: string;
+  startAt: number;
+  maxResults: number;
+  total: number;
+  issues: JiraIssue[];
+}
+
+export interface JiraConfig {
+  baseUrl: string;
+  email: string;
+  apiToken: string;
+  defaultProject?: string;
+}
+
+/**
+ * AI 에이전트에게 전달할 이슈 요약 형식
+ */
+export interface AgentIssueContext {
+  issueKey: string;
+  issueUrl: string;
+  title: string;
+  description: string;
+  type: string;
+  status: string;
+  priority: string;
+  assignee: string;
+  reporter: string;
+  labels: string[];
+  components: string[];
+  comments: string[];
+  linkedIssues: string[];
+  subtasks: string[];
+  acceptanceCriteria?: string;
+  technicalDetails?: string;
+}

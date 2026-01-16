@@ -258,6 +258,207 @@ export class JiraClient {
   }
 
   /**
+   * 프로젝트의 이슈 타입 목록 조회
+   */
+  async getIssueTypes(
+    projectKey: string
+  ): Promise<{ id: string; name: string; subtask: boolean }[]> {
+    const result = await this.request<{
+      issueTypes: { id: string; name: string; subtask: boolean }[];
+    }>(`/project/${projectKey}`);
+    return result.issueTypes || [];
+  }
+
+  /**
+   * 프로젝트의 레이블 목록 조회
+   */
+  async getLabels(projectKey?: string): Promise<string[]> {
+    try {
+      const result = await this.request<{ values: string[] }>(
+        `/label?maxResults=100`
+      );
+      return result.values || [];
+    } catch {
+      return [];
+    }
+  }
+
+  /**
+   * 이슈 링크 타입 목록 조회
+   */
+  async getIssueLinkTypes(): Promise<
+    { id: string; name: string; inward: string; outward: string }[]
+  > {
+    const result = await this.request<{
+      issueLinkTypes: {
+        id: string;
+        name: string;
+        inward: string;
+        outward: string;
+      }[];
+    }>(`/issueLinkType`);
+    return result.issueLinkTypes || [];
+  }
+
+  /**
+   * 이슈 생성
+   */
+  async createIssue(params: {
+    projectKey: string;
+    summary: string;
+    description?: string;
+    issueTypeId: string;
+    assigneeAccountId?: string;
+    labels?: string[];
+  }): Promise<{ id: string; key: string }> {
+    const fields: Record<string, unknown> = {
+      project: { key: params.projectKey },
+      summary: params.summary,
+      issuetype: { id: params.issueTypeId },
+    };
+
+    if (params.description) {
+      // ADF 형식으로 description 설정
+      fields.description = {
+        version: 1,
+        type: "doc",
+        content: [
+          {
+            type: "paragraph",
+            content: [
+              {
+                type: "text",
+                text: params.description,
+              },
+            ],
+          },
+        ],
+      };
+    }
+
+    if (params.assigneeAccountId) {
+      fields.assignee = { accountId: params.assigneeAccountId };
+    }
+
+    if (params.labels && params.labels.length > 0) {
+      fields.labels = params.labels;
+    }
+
+    return this.request<{ id: string; key: string }>("/issue", {
+      method: "POST",
+      body: JSON.stringify({ fields }),
+    });
+  }
+
+  /**
+   * 이슈 수정
+   */
+  async updateIssue(
+    issueKey: string,
+    params: {
+      summary?: string;
+      description?: string;
+      assigneeAccountId?: string | null;
+      labels?: string[];
+    }
+  ): Promise<void> {
+    const fields: Record<string, unknown> = {};
+
+    if (params.summary !== undefined) {
+      fields.summary = params.summary;
+    }
+
+    if (params.description !== undefined) {
+      fields.description = {
+        version: 1,
+        type: "doc",
+        content: [
+          {
+            type: "paragraph",
+            content: [
+              {
+                type: "text",
+                text: params.description,
+              },
+            ],
+          },
+        ],
+      };
+    }
+
+    if (params.assigneeAccountId !== undefined) {
+      fields.assignee = params.assigneeAccountId
+        ? { accountId: params.assigneeAccountId }
+        : null;
+    }
+
+    if (params.labels !== undefined) {
+      fields.labels = params.labels;
+    }
+
+    await this.request(`/issue/${issueKey}`, {
+      method: "PUT",
+      body: JSON.stringify({ fields }),
+    });
+  }
+
+  /**
+   * 이슈 연결 추가
+   */
+  async addIssueLink(params: {
+    linkTypeId: string;
+    inwardIssueKey: string;
+    outwardIssueKey: string;
+  }): Promise<void> {
+    await this.request("/issueLink", {
+      method: "POST",
+      body: JSON.stringify({
+        type: { id: params.linkTypeId },
+        inwardIssue: { key: params.inwardIssueKey },
+        outwardIssue: { key: params.outwardIssueKey },
+      }),
+    });
+  }
+
+  /**
+   * 이슈 연결 삭제
+   */
+  async deleteIssueLink(linkId: string): Promise<void> {
+    await this.request(`/issueLink/${linkId}`, {
+      method: "DELETE",
+    });
+  }
+
+  /**
+   * 이슈에 첨부파일 추가
+   */
+  async addAttachment(issueKey: string, file: Buffer, filename: string): Promise<void> {
+    if (!this.config) {
+      throw new Error("Jira 설정이 완료되지 않았어요.");
+    }
+
+    const formData = new FormData();
+    formData.append("file", new Blob([file]), filename);
+
+    const url = `${this.config.baseUrl}/rest/api/3/issue/${issueKey}/attachments`;
+    const response = await fetch(url, {
+      method: "POST",
+      headers: {
+        Authorization: this.getAuthHeader(),
+        "X-Atlassian-Token": "no-check",
+      },
+      body: formData,
+    });
+
+    if (!response.ok) {
+      const errorBody = await response.text();
+      throw new Error(
+        `첨부파일 업로드 실패 (${response.status}): ${errorBody}`
+      );
+    }
+  }
+
+  /**
    * 이슈에 댓글 추가
    */
   async addComment(issueKey: string, body: string): Promise<void> {
@@ -390,10 +591,44 @@ export class JiraClient {
       })
       .filter(Boolean);
 
+    // 연결된 이슈 상세 데이터
+    const linkedIssuesData = (fields.issuelinks || [])
+      .map((link) => {
+        if (link.inwardIssue) {
+          return {
+            linkId: link.id,
+            direction: "inward" as const,
+            linkType: link.type.inward,
+            issueKey: link.inwardIssue.key,
+            summary: link.inwardIssue.fields.summary,
+            status: link.inwardIssue.fields.status.name,
+          };
+        }
+        if (link.outwardIssue) {
+          return {
+            linkId: link.id,
+            direction: "outward" as const,
+            linkType: link.type.outward,
+            issueKey: link.outwardIssue.key,
+            summary: link.outwardIssue.fields.summary,
+            status: link.outwardIssue.fields.status.name,
+          };
+        }
+        return null;
+      })
+      .filter((item): item is NonNullable<typeof item> => item !== null);
+
     // 서브태스크 정보
     const subtasks = (fields.subtasks || []).map(
       (st) => `${st.key}: ${st.fields.summary} [${st.fields.status.name}]`
     );
+
+    // 서브태스크 상세 데이터
+    const subtasksData = (fields.subtasks || []).map((st) => ({
+      key: st.key,
+      summary: st.fields.summary,
+      status: st.fields.status.name,
+    }));
 
     // Acceptance Criteria 추출 시도 (커스텀 필드에서)
     let acceptanceCriteria = "";
@@ -429,12 +664,15 @@ export class JiraClient {
       status: fields.status.name,
       priority: fields.priority?.name || "None",
       assignee: fields.assignee?.displayName || "Unassigned",
+      assigneeAccountId: fields.assignee?.accountId,
       reporter: fields.reporter?.displayName || "Unknown",
       labels: fields.labels || [],
       components: (fields.components || []).map((c) => c.name),
       comments,
       linkedIssues,
+      linkedIssuesData,
       subtasks,
+      subtasksData,
       acceptanceCriteria,
       attachments: (fields.attachment || []).map((att) => {
         // 이미지 로딩은 비동기로 처리 (UI 렌더링 후)

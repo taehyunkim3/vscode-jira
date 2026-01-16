@@ -190,12 +190,26 @@ export interface AgentIssueContext {
   status: string;
   priority: string;
   assignee: string;
+  assigneeAccountId?: string;
   reporter: string;
   labels: string[];
   components: string[];
   comments: string[];
   linkedIssues: string[];
+  linkedIssuesData: {
+    linkId: string;
+    direction: "inward" | "outward";
+    linkType: string;
+    issueKey: string;
+    summary: string;
+    status: string;
+  }[];
   subtasks: string[];
+  subtasksData: {
+    key: string;
+    summary: string;
+    status: string;
+  }[];
   acceptanceCriteria?: string;
   technicalDetails?: string;
   attachments: {

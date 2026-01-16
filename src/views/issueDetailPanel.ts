@@ -104,6 +104,7 @@ export class IssueDetailPanel {
     comment?: string;
     url?: string;
     attachments?: { id: string; url: string; mimeType: string }[];
+    targetIssueKey?: string;
   }): Promise<void> {
     if (message.command === "sendToAgent") {
       // AI 에이전트에게 전송 (기존 커맨드 재사용)
@@ -241,6 +242,25 @@ export class IssueDetailPanel {
     } else if (message.command === "refresh") {
       if (this.currentIssue) {
         await this.showIssue(this.currentIssue.key);
+      }
+    } else if (message.command === "navigateToIssue") {
+      // 연관된 이슈로 이동
+      if (message.targetIssueKey) {
+        await this.showIssue(message.targetIssueKey);
+      }
+    } else if (message.command === "editIssue") {
+      // 이슈 수정
+      if (this.currentIssue) {
+        await vscode.commands.executeCommand("jira.editIssue", {
+          issue: this.currentIssue,
+        });
+      }
+    } else if (message.command === "addIssueLink") {
+      // 이슈 연결 추가
+      if (this.currentIssue) {
+        await vscode.commands.executeCommand("jira.addIssueLink", {
+          issue: this.currentIssue,
+        });
       }
     } else if (message.command === "copySingleImage") {
       // 단일 이미지를 파일로 클립보드에 복사
@@ -585,11 +605,51 @@ export class IssueDetailPanel {
             white-space: pre-wrap;
           }
           .linked-item {
-            padding: 8px 0;
+            padding: 8px 12px;
             border-bottom: 1px solid var(--vscode-widget-border);
+            display: flex;
+            align-items: center;
+            gap: 8px;
           }
           .linked-item:last-child {
             border-bottom: none;
+          }
+          .linked-item:hover {
+            background-color: var(--vscode-list-hoverBackground);
+          }
+          .linked-issue-key {
+            color: var(--vscode-textLink-foreground);
+            cursor: pointer;
+            font-weight: 500;
+          }
+          .linked-issue-key:hover {
+            text-decoration: underline;
+          }
+          .linked-issue-type {
+            color: var(--vscode-descriptionForeground);
+            font-size: 12px;
+          }
+          .linked-issue-summary {
+            flex: 1;
+            overflow: hidden;
+            text-overflow: ellipsis;
+            white-space: nowrap;
+          }
+          .linked-issue-status {
+            font-size: 11px;
+            padding: 2px 6px;
+            border-radius: 10px;
+            background-color: var(--vscode-badge-background);
+            color: var(--vscode-badge-foreground);
+          }
+          .section-header {
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+          }
+          .section-header button {
+            padding: 4px 8px;
+            font-size: 12px;
           }
           .copy-hint {
             background-color: var(--vscode-inputValidation-infoBackground);
@@ -750,11 +810,13 @@ export class IssueDetailPanel {
           <span class="issue-key">${this.escapeHtml(context.issueKey)}</span>
           <div class="actions">
             <button class="secondary" onclick="refresh()">🔄 새로고침</button>
-            <button class="secondary" onclick="openInBrowser()">🔗 브라우저에서 열기</button>
-            <button class="secondary" onclick="changeStatus()">📊 상태 변경</button>
-            <button class="secondary" onclick="addComment()">💬 댓글 추가</button>
+            <button class="secondary" onclick="openInBrowser()">🔗 브라우저</button>
+            <button class="secondary" onclick="editIssue()">✏️ 수정</button>
+            <button class="secondary" onclick="changeStatus()">📊 상태</button>
+            <button class="secondary" onclick="addIssueLink()">🔗 연결</button>
+            <button class="secondary" onclick="addComment()">💬 댓글</button>
             <button class="secondary" onclick="copyForAgent()">📋 복사</button>
-            <button class="primary" onclick="sendToAgent()">🚀 복사 후 새 채팅 열기</button>
+            <button class="primary" onclick="sendToAgent()">🚀 AI 전송</button>
           </div>
         </div>
 
@@ -926,15 +988,21 @@ export class IssueDetailPanel {
         }
 
         ${
-          context.subtasks.length > 0
+          context.subtasksData && context.subtasksData.length > 0
             ? `
           <div class="section">
             <div class="section-title">Subtasks (${
-              context.subtasks.length
+              context.subtasksData.length
             })</div>
-            ${context.subtasks
+            ${context.subtasksData
               .map(
-                (st) => `<div class="linked-item">${this.escapeHtml(st)}</div>`
+                (st) => `
+                <div class="linked-item">
+                  <span class="linked-issue-key" onclick="navigateToIssue('${this.escapeHtml(st.key)}')">${this.escapeHtml(st.key)}</span>
+                  <span class="linked-issue-summary">${this.escapeHtml(st.summary)}</span>
+                  <span class="linked-issue-status">${this.escapeHtml(st.status)}</span>
+                </div>
+              `
               )
               .join("")}
           </div>
@@ -942,22 +1010,30 @@ export class IssueDetailPanel {
             : ""
         }
 
-        ${
-          context.linkedIssues.length > 0
-            ? `
-          <div class="section">
+        <div class="section">
+          <div class="section-header">
             <div class="section-title">Linked Issues (${
-              context.linkedIssues.length
+              context.linkedIssuesData?.length || 0
             })</div>
-            ${context.linkedIssues
-              .map(
-                (li) => `<div class="linked-item">${this.escapeHtml(li)}</div>`
-              )
-              .join("")}
+            <button class="secondary" onclick="addIssueLink()">+ 연결 추가</button>
           </div>
-        `
-            : ""
-        }
+          ${
+            context.linkedIssuesData && context.linkedIssuesData.length > 0
+              ? context.linkedIssuesData
+                  .map(
+                    (li) => `
+                <div class="linked-item">
+                  <span class="linked-issue-type">${this.escapeHtml(li.linkType)}</span>
+                  <span class="linked-issue-key" onclick="navigateToIssue('${this.escapeHtml(li.issueKey)}')">${this.escapeHtml(li.issueKey)}</span>
+                  <span class="linked-issue-summary">${this.escapeHtml(li.summary)}</span>
+                  <span class="linked-issue-status">${this.escapeHtml(li.status)}</span>
+                </div>
+              `
+                  )
+                  .join("")
+              : `<p style="color: var(--vscode-descriptionForeground); font-style: italic;">연결된 이슈가 없어요</p>`
+          }
+        </div>
 
         ${
           context.comments.length > 0
@@ -1024,6 +1100,18 @@ export class IssueDetailPanel {
 
           function openInBrowser() {
             vscode.postMessage({ command: 'openInBrowser' });
+          }
+
+          function editIssue() {
+            vscode.postMessage({ command: 'editIssue' });
+          }
+
+          function addIssueLink() {
+            vscode.postMessage({ command: 'addIssueLink' });
+          }
+
+          function navigateToIssue(issueKey) {
+            vscode.postMessage({ command: 'navigateToIssue', targetIssueKey: issueKey });
           }
 
           // 이미지 복사 기능

@@ -70,6 +70,21 @@
         "command": "jira.changeStatus",
         "title": "Jira: Change Status",
         "icon": "$(arrow-swap)"
+      },
+      {
+        "command": "jira.createIssue",
+        "title": "Jira: Create Issue",
+        "icon": "$(add)"
+      },
+      {
+        "command": "jira.editIssue",
+        "title": "Jira: Edit Issue",
+        "icon": "$(edit)"
+      },
+      {
+        "command": "jira.addIssueLink",
+        "title": "Jira: Add Issue Link",
+        "icon": "$(link)"
       }
     ],
     "configuration": {
@@ -117,6 +132,11 @@
     "menus": {
       "view/title": [
         {
+          "command": "jira.createIssue",
+          "when": "view == jira.issueList",
+          "group": "navigation@0"
+        },
+        {
           "command": "jira.filterByProject",
           "when": "view == jira.issueList",
           "group": "navigation@1"
@@ -152,6 +172,16 @@
           "command": "jira.changeStatus",
           "when": "view == jira.issueList && viewItem == jiraIssue",
           "group": "1_actions@2"
+        },
+        {
+          "command": "jira.editIssue",
+          "when": "view == jira.issueList && viewItem == jiraIssue",
+          "group": "1_actions@3"
+        },
+        {
+          "command": "jira.addIssueLink",
+          "when": "view == jira.issueList && viewItem == jiraIssue",
+          "group": "1_actions@4"
         }
       ]
     }

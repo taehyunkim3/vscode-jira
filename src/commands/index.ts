@@ -2,6 +2,7 @@ import * as vscode from "vscode";
 import { JiraClient } from "../jira/client";
 import { JiraIssueTreeProvider, JiraIssueTreeItem } from "../views/issueTreeProvider";
 import { IssueDetailPanel } from "../views/issueDetailPanel";
+import { IssueFormPanel } from "../views/issueFormPanel";
 
 /**
  * 모든 커맨드 등록
@@ -562,6 +563,184 @@ ${formatted}`;
           vscode.window.showErrorMessage(
             `상태 변경에 실패했어요: ${message}`
           );
+        }
+      }
+    )
+  );
+
+  // 이슈 생성
+  context.subscriptions.push(
+    vscode.commands.registerCommand("jira.createIssue", async () => {
+      if (!jiraClient.isConfigured()) {
+        vscode.window.showWarningMessage("Jira 설정이 필요해요.");
+        return;
+      }
+
+      const defaultProject = issueTreeProvider.getProjectFilter() || undefined;
+      await IssueFormPanel.showCreateForm(
+        context.extensionUri,
+        jiraClient,
+        defaultProject,
+        () => issueTreeProvider.refresh()
+      );
+    })
+  );
+
+  // 이슈 수정
+  context.subscriptions.push(
+    vscode.commands.registerCommand(
+      "jira.editIssue",
+      async (item?: JiraIssueTreeItem | { issue?: { key: string } }) => {
+        if (!jiraClient.isConfigured()) {
+          vscode.window.showWarningMessage("Jira 설정이 필요해요.");
+          return;
+        }
+
+        let issueKey: string | undefined;
+
+        if (item && "issue" in item && item.issue) {
+          issueKey = item.issue.key;
+        } else {
+          issueKey = await vscode.window.showInputBox({
+            prompt: "수정할 이슈 키를 입력하세요",
+            placeHolder: "PROJ-123",
+          });
+        }
+
+        if (!issueKey) {
+          return;
+        }
+
+        await IssueFormPanel.showEditForm(
+          context.extensionUri,
+          jiraClient,
+          issueKey,
+          () => issueTreeProvider.refresh()
+        );
+      }
+    )
+  );
+
+  // 이슈 연결 추가
+  context.subscriptions.push(
+    vscode.commands.registerCommand(
+      "jira.addIssueLink",
+      async (item?: JiraIssueTreeItem | { issue?: { key: string } }) => {
+        if (!jiraClient.isConfigured()) {
+          vscode.window.showWarningMessage("Jira 설정이 필요해요.");
+          return;
+        }
+
+        let issueKey: string | undefined;
+
+        if (item && "issue" in item && item.issue) {
+          issueKey = item.issue.key;
+        } else {
+          issueKey = await vscode.window.showInputBox({
+            prompt: "연결을 추가할 이슈 키를 입력하세요",
+            placeHolder: "PROJ-123",
+          });
+        }
+
+        if (!issueKey) {
+          return;
+        }
+
+        try {
+          // 1. 링크 타입 선택
+          const linkTypes = await vscode.window.withProgress(
+            {
+              location: vscode.ProgressLocation.Notification,
+              title: "링크 타입을 불러오는 중...",
+            },
+            async () => jiraClient.getIssueLinkTypes()
+          );
+
+          if (linkTypes.length === 0) {
+            vscode.window.showWarningMessage("사용 가능한 링크 타입이 없어요.");
+            return;
+          }
+
+          // 링크 타입과 방향 선택
+          type LinkOption = {
+            label: string;
+            linkTypeId: string;
+            direction: "inward" | "outward";
+          };
+          const linkOptions: LinkOption[] = [];
+          for (const lt of linkTypes) {
+            linkOptions.push({
+              label: `${lt.outward} (이 이슈가 다른 이슈를...)`,
+              linkTypeId: lt.id,
+              direction: "outward",
+            });
+            linkOptions.push({
+              label: `${lt.inward} (다른 이슈가 이 이슈를...)`,
+              linkTypeId: lt.id,
+              direction: "inward",
+            });
+          }
+
+          const selectedLinkType = await vscode.window.showQuickPick(linkOptions, {
+            placeHolder: "연결 유형을 선택하세요",
+          });
+
+          if (!selectedLinkType) {
+            return;
+          }
+
+          // 2. 연결할 이슈 키 입력
+          const targetIssueKey = await vscode.window.showInputBox({
+            prompt: "연결할 이슈 키를 입력하세요",
+            placeHolder: "PROJ-456",
+            validateInput: (value) => {
+              if (!value.trim()) {
+                return "이슈 키를 입력해주세요";
+              }
+              if (value.toUpperCase() === issueKey.toUpperCase()) {
+                return "같은 이슈는 연결할 수 없어요";
+              }
+              return null;
+            },
+          });
+
+          if (!targetIssueKey) {
+            return;
+          }
+
+          // 3. 연결 생성
+          await vscode.window.withProgress(
+            {
+              location: vscode.ProgressLocation.Notification,
+              title: "이슈를 연결하는 중...",
+            },
+            async () => {
+              if (selectedLinkType.direction === "outward") {
+                await jiraClient.addIssueLink({
+                  linkTypeId: selectedLinkType.linkTypeId,
+                  outwardIssueKey: issueKey,
+                  inwardIssueKey: targetIssueKey.toUpperCase(),
+                });
+              } else {
+                await jiraClient.addIssueLink({
+                  linkTypeId: selectedLinkType.linkTypeId,
+                  inwardIssueKey: issueKey,
+                  outwardIssueKey: targetIssueKey.toUpperCase(),
+                });
+              }
+            }
+          );
+
+          vscode.window.showInformationMessage(
+            `${issueKey}와 ${targetIssueKey.toUpperCase()}가 연결되었어요!`
+          );
+
+          // 이슈 목록 새로고침
+          await issueTreeProvider.refresh();
+        } catch (error) {
+          const message =
+            error instanceof Error ? error.message : "Unknown error";
+          vscode.window.showErrorMessage(`이슈 연결 실패: ${message}`);
         }
       }
     )

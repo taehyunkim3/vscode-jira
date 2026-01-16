@@ -3,6 +3,7 @@ import { JiraClient } from "../jira/client";
 import { JiraIssueTreeProvider, JiraIssueTreeItem } from "../views/issueTreeProvider";
 import { IssueDetailPanel } from "../views/issueDetailPanel";
 import { IssueFormPanel } from "../views/issueFormPanel";
+import { SettingsPanel } from "../views/settingsPanel";
 
 /**
  * 모든 커맨드 등록
@@ -12,75 +13,21 @@ export function registerCommands(
   jiraClient: JiraClient,
   issueTreeProvider: JiraIssueTreeProvider
 ): void {
-  // Jira 설정 커맨드
+  // Jira 설정 커맨드 (설정 페이지로 리다이렉트)
   context.subscriptions.push(
     vscode.commands.registerCommand("jira.configure", async () => {
-      const config = vscode.workspace.getConfiguration("jira");
-
-      const baseUrl = await vscode.window.showInputBox({
-        prompt: "Jira 인스턴스 URL을 입력하세요",
-        placeHolder: "https://your-domain.atlassian.net",
-        value: config.get("baseUrl", ""),
-      });
-
-      if (baseUrl === undefined) {
-        return;
-      }
-
-      const email = await vscode.window.showInputBox({
-        prompt: "Jira 로그인 이메일을 입력하세요",
-        placeHolder: "your-email@example.com",
-        value: config.get("email", ""),
-      });
-
-      if (email === undefined) {
-        return;
-      }
-
-      const apiToken = await vscode.window.showInputBox({
-        prompt:
-          "Jira API 토큰을 입력하세요 (https://id.atlassian.com/manage-profile/security/api-tokens)",
-        password: true,
-        value: config.get("apiToken", ""),
-      });
-
-      if (apiToken === undefined) {
-        return;
-      }
-
-      const defaultProject = await vscode.window.showInputBox({
-        prompt: "기본 프로젝트 키를 입력하세요 (선택사항)",
-        placeHolder: "PROJ",
-        value: config.get("defaultProject", ""),
-      });
-
-      // 설정 저장
-      await config.update(
-        "baseUrl",
-        baseUrl,
-        vscode.ConfigurationTarget.Global
+      await SettingsPanel.show(context.extensionUri, jiraClient, () =>
+        issueTreeProvider.refresh()
       );
-      await config.update("email", email, vscode.ConfigurationTarget.Global);
-      await config.update(
-        "apiToken",
-        apiToken,
-        vscode.ConfigurationTarget.Global
+    })
+  );
+
+  // 설정 페이지 열기
+  context.subscriptions.push(
+    vscode.commands.registerCommand("jira.openSettings", async () => {
+      await SettingsPanel.show(context.extensionUri, jiraClient, () =>
+        issueTreeProvider.refresh()
       );
-      if (defaultProject) {
-        await config.update(
-          "defaultProject",
-          defaultProject,
-          vscode.ConfigurationTarget.Global
-        );
-      }
-
-      // 클라이언트 설정 다시 로드
-      jiraClient.loadConfig();
-
-      vscode.window.showInformationMessage("Jira 설정이 완료되었어요!");
-
-      // 이슈 목록 새로고침
-      await issueTreeProvider.refresh();
     })
   );
 
@@ -429,7 +376,7 @@ ${formatted}`;
       }
 
       try {
-        const projects = await vscode.window.withProgress(
+        let projects = await vscode.window.withProgress(
           {
             location: vscode.ProgressLocation.Notification,
             title: "프로젝트 목록을 불러오는 중...",
@@ -439,15 +386,28 @@ ${formatted}`;
           }
         );
 
+        // 허용된 프로젝트만 필터링
+        const allowedProjects = issueTreeProvider.getAllowedProjects();
+        if (allowedProjects.length > 0) {
+          projects = projects.filter((p) => allowedProjects.includes(p.key));
+        }
+
         if (projects.length === 0) {
           vscode.window.showWarningMessage("접근 가능한 프로젝트가 없어요.");
           return;
         }
 
         const currentProject = issueTreeProvider.getProjectFilter();
+
+        // 허용된 프로젝트가 있으면 "전체" 옵션은 허용된 프로젝트 전체를 의미
+        const allLabel =
+          allowedProjects.length > 0
+            ? `$(circle-slash) 허용된 프로젝트 전체 (${allowedProjects.length}개)`
+            : "$(circle-slash) 전체 프로젝트";
+
         const items = [
           {
-            label: "$(circle-slash) 전체 프로젝트",
+            label: allLabel,
             description: currentProject ? "" : "(현재)",
             projectKey: null as string | null,
           },
@@ -471,7 +431,11 @@ ${formatted}`;
               `프로젝트 "${selected.projectKey}"로 필터링되었어요.`
             );
           } else {
-            vscode.window.showInformationMessage("전체 프로젝트를 표시해요.");
+            vscode.window.showInformationMessage(
+              allowedProjects.length > 0
+                ? "허용된 프로젝트 전체를 표시해요."
+                : "전체 프로젝트를 표시해요."
+            );
           }
         }
       } catch (error) {

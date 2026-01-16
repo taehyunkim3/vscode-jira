@@ -212,15 +212,29 @@ export class JiraClient {
   }
 
   /**
-   * 프로젝트의 사용자 목록 조회
+   * 프로젝트의 할당 가능한 사용자 목록 조회
    */
   async getProjectUsers(
     projectKey: string
   ): Promise<{ accountId: string; displayName: string }[]> {
     try {
+      // 프로젝트가 있으면 할당 가능한 사용자 조회
+      if (projectKey) {
+        const result = await this.request<
+          { accountId: string; displayName: string }[]
+        >(`/user/assignable/search?project=${projectKey}&maxResults=1000`);
+        return result
+          .filter((u) => u.displayName)
+          .map((u) => ({
+            accountId: u.accountId,
+            displayName: u.displayName,
+          }));
+      }
+
+      // 프로젝트가 없으면 전체 사용자 검색
       const result = await this.request<
         { accountId: string; displayName: string }[]
-      >(`/user/search?query=&maxResults=50`);
+      >(`/users/search?maxResults=1000`);
       return result
         .filter((u) => u.displayName)
         .map((u) => ({

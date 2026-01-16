@@ -85,6 +85,11 @@
         "command": "jira.addIssueLink",
         "title": "Jira: Add Issue Link",
         "icon": "$(link)"
+      },
+      {
+        "command": "jira.openSettings",
+        "title": "Jira: Settings",
+        "icon": "$(gear)"
       }
     ],
     "configuration": {
@@ -109,6 +114,37 @@
           "type": "string",
           "default": "",
           "description": "기본 프로젝트 키 (예: PROJ)"
+        },
+        "jira.allowedProjects": {
+          "type": "array",
+          "default": [],
+          "items": {
+            "type": "string"
+          },
+          "description": "이슈 목록에 표시하고 생성 가능한 프로젝트 목록 (빈 배열이면 전체)"
+        },
+        "jira.defaultAssigneeFilter": {
+          "type": "string",
+          "default": "mine",
+          "enum": ["mine", "unassigned", "mine+unassigned", "all"],
+          "description": "기본 담당자 필터 (mine, unassigned, mine+unassigned, all)"
+        },
+        "jira.issuesPerPage": {
+          "type": "number",
+          "default": 50,
+          "minimum": 10,
+          "maximum": 100,
+          "description": "페이지당 표시할 이슈 수"
+        },
+        "jira.groupByStatus": {
+          "type": "boolean",
+          "default": true,
+          "description": "이슈를 상태별로 그룹화할지 여부"
+        },
+        "jira.showSubtasks": {
+          "type": "boolean",
+          "default": true,
+          "description": "하위 작업 표시 여부"
         }
       }
     },
@@ -155,6 +191,11 @@
           "command": "jira.refreshIssues",
           "when": "view == jira.issueList",
           "group": "navigation@4"
+        },
+        {
+          "command": "jira.openSettings",
+          "when": "view == jira.issueList",
+          "group": "navigation@5"
         }
       ],
       "view/item/context": [

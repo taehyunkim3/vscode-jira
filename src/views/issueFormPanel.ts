@@ -124,7 +124,21 @@ export class IssueFormPanel {
 
     try {
       // 프로젝트 목록 가져오기
-      const projects = await this.jiraClient.getProjects();
+      let projects = await this.jiraClient.getProjects();
+
+      // 허용된 프로젝트만 필터링
+      const config = vscode.workspace.getConfiguration("jira");
+      const allowedProjects = config.get<string[]>("allowedProjects", []);
+      if (allowedProjects.length > 0) {
+        projects = projects.filter((p) => allowedProjects.includes(p.key));
+      }
+
+      if (projects.length === 0) {
+        this.panel.webview.html = this.getErrorHtml(
+          "이슈를 생성할 수 있는 프로젝트가 없어요. 설정에서 프로젝트를 선택해주세요."
+        );
+        return;
+      }
 
       // 기본 프로젝트의 이슈 타입 가져오기
       let issueTypes: { id: string; name: string; subtask: boolean }[] = [];
@@ -741,6 +755,88 @@ export class IssueFormPanel {
         background-color: var(--vscode-editor-selectionBackground) !important;
         border: 2px dashed var(--vscode-focusBorder) !important;
       }
+      
+      /* 검색 가능한 드롭다운 */
+      .searchable-select {
+        position: relative;
+      }
+      .searchable-select-input {
+        width: 100%;
+        padding: 8px 12px;
+        font-size: 14px;
+        font-family: var(--vscode-font-family);
+        color: var(--vscode-input-foreground);
+        background-color: var(--vscode-input-background);
+        border: 1px solid var(--vscode-input-border);
+        border-radius: 4px;
+      }
+      .searchable-select-input:focus {
+        outline: none;
+        border-color: var(--vscode-focusBorder);
+      }
+      .searchable-select-dropdown {
+        position: absolute;
+        top: 100%;
+        left: 0;
+        right: 0;
+        max-height: 200px;
+        overflow-y: auto;
+        background-color: var(--vscode-dropdown-background);
+        border: 1px solid var(--vscode-dropdown-border);
+        border-radius: 4px;
+        z-index: 1000;
+        display: none;
+      }
+      .searchable-select-dropdown.show {
+        display: block;
+      }
+      .searchable-select-option {
+        padding: 8px 12px;
+        cursor: pointer;
+        display: flex;
+        align-items: center;
+        gap: 8px;
+      }
+      .searchable-select-option:hover,
+      .searchable-select-option.highlighted {
+        background-color: var(--vscode-list-hoverBackground);
+      }
+      .searchable-select-option.selected {
+        background-color: var(--vscode-list-activeSelectionBackground);
+        color: var(--vscode-list-activeSelectionForeground);
+      }
+      .searchable-select-option .avatar {
+        width: 24px;
+        height: 24px;
+        border-radius: 50%;
+        background-color: var(--vscode-button-background);
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        font-size: 12px;
+        color: var(--vscode-button-foreground);
+      }
+      .searchable-select-clear {
+        position: absolute;
+        right: 8px;
+        top: 50%;
+        transform: translateY(-50%);
+        background: none;
+        border: none;
+        color: var(--vscode-descriptionForeground);
+        cursor: pointer;
+        padding: 4px;
+        font-size: 16px;
+      }
+      .searchable-select-clear:hover {
+        color: var(--vscode-foreground);
+      }
+      .no-results {
+        padding: 12px;
+        color: var(--vscode-descriptionForeground);
+        text-align: center;
+        font-style: italic;
+      }
     `;
   }
 
@@ -817,18 +913,30 @@ export class IssueFormPanel {
           </div>
           
           <div class="form-group">
-            <label for="assignee">담당자</label>
-            <select id="assignee" name="assignee">
-              <option value="">담당자 없음</option>
-              ${users
-                .map(
-                  (u) =>
-                    `<option value="${u.accountId}">${this.escapeHtml(
-                      u.displayName
-                    )}</option>`
-                )
-                .join("")}
-            </select>
+            <label>담당자</label>
+            <div class="searchable-select" id="assignee-container">
+              <input type="text" class="searchable-select-input" id="assignee-search" 
+                placeholder="담당자 검색..." autocomplete="off">
+              <button type="button" class="searchable-select-clear" id="assignee-clear" style="display: none;">×</button>
+              <input type="hidden" id="assignee" name="assignee" value="">
+              <div class="searchable-select-dropdown" id="assignee-dropdown">
+                <div class="searchable-select-option" data-value="">
+                  <span class="avatar">-</span>
+                  <span>담당자 없음</span>
+                </div>
+                ${users
+                  .map(
+                    (u) =>
+                      `<div class="searchable-select-option" data-value="${u.accountId}">
+                        <span class="avatar">${this.escapeHtml(
+                          u.displayName.charAt(0).toUpperCase()
+                        )}</span>
+                        <span>${this.escapeHtml(u.displayName)}</span>
+                      </div>`
+                  )
+                  .join("")}
+              </div>
+            </div>
           </div>
           
           <div class="form-group">
@@ -1017,11 +1125,11 @@ export class IssueFormPanel {
                 '<option value="' + t.id + '">' + escapeHtml(t.name) + '</option>'
               ).join('');
               
-              const assigneeSelect = document.getElementById('assignee');
-              assigneeSelect.innerHTML = '<option value="">담당자 없음</option>' +
-                message.users.map(u => 
-                  '<option value="' + u.accountId + '">' + escapeHtml(u.displayName) + '</option>'
-                ).join('');
+              // 담당자 목록 업데이트 (검색 드롭다운용)
+              if (message.users) {
+                currentUsers = message.users;
+                selectAssignee('', ''); // 선택 초기화
+              }
               
               const labelsGroup = document.getElementById('labels-group');
               if (message.labels.length > 0) {
@@ -1078,6 +1186,84 @@ export class IssueFormPanel {
           document.addEventListener('change', function(e) {
             if (e.target.type === 'checkbox' && e.target.name === 'labels') {
               e.target.parentElement.classList.toggle('checked', e.target.checked);
+            }
+          });
+          
+          // 담당자 검색 기능
+          const assigneeSearch = document.getElementById('assignee-search');
+          const assigneeDropdown = document.getElementById('assignee-dropdown');
+          const assigneeHidden = document.getElementById('assignee');
+          const assigneeClear = document.getElementById('assignee-clear');
+          let currentUsers = ${JSON.stringify(users)};
+          
+          assigneeSearch.addEventListener('focus', function() {
+            filterAssignees('');
+            assigneeDropdown.classList.add('show');
+          });
+          
+          assigneeSearch.addEventListener('input', function() {
+            filterAssignees(this.value);
+            assigneeDropdown.classList.add('show');
+          });
+          
+          document.addEventListener('click', function(e) {
+            if (!e.target.closest('#assignee-container')) {
+              assigneeDropdown.classList.remove('show');
+            }
+          });
+          
+          function filterAssignees(query) {
+            const q = query.toLowerCase();
+            let html = '<div class="searchable-select-option" data-value=""><span class="avatar">-</span><span>담당자 없음</span></div>';
+            
+            const filtered = currentUsers.filter(u => 
+              u.displayName.toLowerCase().includes(q)
+            );
+            
+            if (filtered.length > 0) {
+              html += filtered.map(u => 
+                '<div class="searchable-select-option" data-value="' + u.accountId + '">' +
+                '<span class="avatar">' + escapeHtml(u.displayName.charAt(0).toUpperCase()) + '</span>' +
+                '<span>' + escapeHtml(u.displayName) + '</span></div>'
+              ).join('');
+            } else if (q) {
+              html += '<div class="no-results">검색 결과가 없어요</div>';
+            }
+            
+            assigneeDropdown.innerHTML = html;
+            
+            // 옵션 클릭 이벤트 재등록
+            assigneeDropdown.querySelectorAll('.searchable-select-option').forEach(opt => {
+              opt.addEventListener('click', function() {
+                selectAssignee(this.dataset.value, this.querySelector('span:last-child')?.textContent || '');
+              });
+            });
+          }
+          
+          function selectAssignee(accountId, displayName) {
+            assigneeHidden.value = accountId;
+            if (accountId) {
+              assigneeSearch.value = displayName;
+              assigneeClear.style.display = 'block';
+            } else {
+              assigneeSearch.value = '';
+              assigneeClear.style.display = 'none';
+            }
+            assigneeDropdown.classList.remove('show');
+          }
+          
+          assigneeClear.addEventListener('click', function(e) {
+            e.stopPropagation();
+            selectAssignee('', '');
+            assigneeSearch.focus();
+          });
+          
+          // 프로젝트 변경 시 담당자 목록도 업데이트
+          window.addEventListener('message', event => {
+            const message = event.data;
+            if (message.command === 'updateProjectData' && message.users) {
+              currentUsers = message.users;
+              selectAssignee('', ''); // 선택 초기화
             }
           });
         </script>
@@ -1142,20 +1328,41 @@ export class IssueFormPanel {
           </div>
           
           <div class="form-group">
-            <label for="assignee">담당자</label>
-            <select id="assignee" name="assignee">
-              <option value="">담당자 없음</option>
-              ${users
-                .map(
-                  (u) =>
-                    `<option value="${u.accountId}" ${
-                      issue.fields.assignee?.accountId === u.accountId
-                        ? "selected"
-                        : ""
-                    }>${this.escapeHtml(u.displayName)}</option>`
-                )
-                .join("")}
-            </select>
+            <label>담당자</label>
+            <div class="searchable-select" id="assignee-container">
+              <input type="text" class="searchable-select-input" id="assignee-search" 
+                value="${
+                  issue.fields.assignee
+                    ? this.escapeHtml(issue.fields.assignee.displayName)
+                    : ""
+                }"
+                placeholder="담당자 검색..." autocomplete="off">
+              <button type="button" class="searchable-select-clear" id="assignee-clear" 
+                style="${issue.fields.assignee ? "" : "display: none;"}">×</button>
+              <input type="hidden" id="assignee" name="assignee" 
+                value="${issue.fields.assignee?.accountId || ""}">
+              <div class="searchable-select-dropdown" id="assignee-dropdown">
+                <div class="searchable-select-option" data-value="">
+                  <span class="avatar">-</span>
+                  <span>담당자 없음</span>
+                </div>
+                ${users
+                  .map(
+                    (u) =>
+                      `<div class="searchable-select-option${
+                        issue.fields.assignee?.accountId === u.accountId
+                          ? " selected"
+                          : ""
+                      }" data-value="${u.accountId}">
+                        <span class="avatar">${this.escapeHtml(
+                          u.displayName.charAt(0).toUpperCase()
+                        )}</span>
+                        <span>${this.escapeHtml(u.displayName)}</span>
+                      </div>`
+                  )
+                  .join("")}
+              </div>
+            </div>
           </div>
           
           <div class="form-group">
@@ -1427,6 +1634,83 @@ export class IssueFormPanel {
             if (e.target.type === 'checkbox' && e.target.name === 'labels') {
               e.target.parentElement.classList.toggle('checked', e.target.checked);
             }
+          });
+          
+          // 담당자 검색 기능
+          const assigneeSearch = document.getElementById('assignee-search');
+          const assigneeDropdown = document.getElementById('assignee-dropdown');
+          const assigneeHidden = document.getElementById('assignee');
+          const assigneeClear = document.getElementById('assignee-clear');
+          const allUsers = ${JSON.stringify(users)};
+          
+          function escapeHtml(text) {
+            const div = document.createElement('div');
+            div.textContent = text;
+            return div.innerHTML;
+          }
+          
+          assigneeSearch.addEventListener('focus', function() {
+            filterAssignees('');
+            assigneeDropdown.classList.add('show');
+          });
+          
+          assigneeSearch.addEventListener('input', function() {
+            filterAssignees(this.value);
+            assigneeDropdown.classList.add('show');
+          });
+          
+          document.addEventListener('click', function(e) {
+            if (!e.target.closest('#assignee-container')) {
+              assigneeDropdown.classList.remove('show');
+            }
+          });
+          
+          function filterAssignees(query) {
+            const q = query.toLowerCase();
+            let html = '<div class="searchable-select-option" data-value=""><span class="avatar">-</span><span>담당자 없음</span></div>';
+            
+            const filtered = allUsers.filter(u => 
+              u.displayName.toLowerCase().includes(q)
+            );
+            
+            if (filtered.length > 0) {
+              html += filtered.map(u => 
+                '<div class="searchable-select-option' + 
+                (assigneeHidden.value === u.accountId ? ' selected' : '') + 
+                '" data-value="' + u.accountId + '">' +
+                '<span class="avatar">' + escapeHtml(u.displayName.charAt(0).toUpperCase()) + '</span>' +
+                '<span>' + escapeHtml(u.displayName) + '</span></div>'
+              ).join('');
+            } else if (q) {
+              html += '<div class="no-results">검색 결과가 없어요</div>';
+            }
+            
+            assigneeDropdown.innerHTML = html;
+            
+            // 옵션 클릭 이벤트 재등록
+            assigneeDropdown.querySelectorAll('.searchable-select-option').forEach(opt => {
+              opt.addEventListener('click', function() {
+                selectAssignee(this.dataset.value, this.querySelector('span:last-child')?.textContent || '');
+              });
+            });
+          }
+          
+          function selectAssignee(accountId, displayName) {
+            assigneeHidden.value = accountId;
+            if (accountId) {
+              assigneeSearch.value = displayName;
+              assigneeClear.style.display = 'block';
+            } else {
+              assigneeSearch.value = '';
+              assigneeClear.style.display = 'none';
+            }
+            assigneeDropdown.classList.remove('show');
+          }
+          
+          assigneeClear.addEventListener('click', function(e) {
+            e.stopPropagation();
+            selectAssignee('', '');
+            assigneeSearch.focus();
           });
         </script>
       </body>

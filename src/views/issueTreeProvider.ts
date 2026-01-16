@@ -154,7 +154,34 @@ export class JiraIssueTreeProvider
   private projectFilter: string | null = null;
   private assigneeFilter: AssigneeFilterType = "mine";
 
-  constructor(private readonly jiraClient: JiraClient) {}
+  constructor(private readonly jiraClient: JiraClient) {
+    // 설정에서 기본 담당자 필터 로드
+    this.loadDefaultSettings();
+  }
+
+  /**
+   * 설정에서 기본값 로드
+   */
+  private loadDefaultSettings(): void {
+    const config = vscode.workspace.getConfiguration("jira");
+    const defaultFilter = config.get<string>("defaultAssigneeFilter", "mine");
+    if (
+      defaultFilter === "mine" ||
+      defaultFilter === "unassigned" ||
+      defaultFilter === "mine+unassigned" ||
+      defaultFilter === "all"
+    ) {
+      this.assigneeFilter = defaultFilter;
+    }
+  }
+
+  /**
+   * 허용된 프로젝트 목록 가져오기
+   */
+  getAllowedProjects(): string[] {
+    const config = vscode.workspace.getConfiguration("jira");
+    return config.get<string[]>("allowedProjects", []);
+  }
 
   /**
    * 프로젝트 필터 설정
@@ -248,9 +275,16 @@ export class JiraIssueTreeProvider
   private buildJql(): string {
     const conditions: string[] = [];
 
-    // 프로젝트 필터
+    // 프로젝트 필터 (UI 선택 또는 설정의 허용된 프로젝트)
     if (this.projectFilter) {
       conditions.push(`project = ${this.projectFilter}`);
+    } else {
+      // 허용된 프로젝트가 설정되어 있으면 그것만 조회
+      const allowedProjects = this.getAllowedProjects();
+      if (allowedProjects.length > 0) {
+        const projectList = allowedProjects.map((p) => `"${p}"`).join(", ");
+        conditions.push(`project IN (${projectList})`);
+      }
     }
 
     // 담당자 필터

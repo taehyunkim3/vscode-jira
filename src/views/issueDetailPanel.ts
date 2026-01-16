@@ -998,9 +998,15 @@ export class IssueDetailPanel {
               .map(
                 (st) => `
                 <div class="linked-item">
-                  <span class="linked-issue-key" onclick="navigateToIssue('${this.escapeHtml(st.key)}')">${this.escapeHtml(st.key)}</span>
-                  <span class="linked-issue-summary">${this.escapeHtml(st.summary)}</span>
-                  <span class="linked-issue-status">${this.escapeHtml(st.status)}</span>
+                  <span class="linked-issue-key" onclick="navigateToIssue('${this.escapeHtml(
+                    st.key
+                  )}')">${this.escapeHtml(st.key)}</span>
+                  <span class="linked-issue-summary">${this.escapeHtml(
+                    st.summary
+                  )}</span>
+                  <span class="linked-issue-status">${this.escapeHtml(
+                    st.status
+                  )}</span>
                 </div>
               `
               )
@@ -1023,10 +1029,18 @@ export class IssueDetailPanel {
                   .map(
                     (li) => `
                 <div class="linked-item">
-                  <span class="linked-issue-type">${this.escapeHtml(li.linkType)}</span>
-                  <span class="linked-issue-key" onclick="navigateToIssue('${this.escapeHtml(li.issueKey)}')">${this.escapeHtml(li.issueKey)}</span>
-                  <span class="linked-issue-summary">${this.escapeHtml(li.summary)}</span>
-                  <span class="linked-issue-status">${this.escapeHtml(li.status)}</span>
+                  <span class="linked-issue-type">${this.escapeHtml(
+                    li.linkType
+                  )}</span>
+                  <span class="linked-issue-key" onclick="navigateToIssue('${this.escapeHtml(
+                    li.issueKey
+                  )}')">${this.escapeHtml(li.issueKey)}</span>
+                  <span class="linked-issue-summary">${this.escapeHtml(
+                    li.summary
+                  )}</span>
+                  <span class="linked-issue-status">${this.escapeHtml(
+                    li.status
+                  )}</span>
                 </div>
               `
                   )

@@ -178,17 +178,25 @@ export class IssueFormPanel {
     }
   }
 
+  // 임시 저장된 이미지들 (base64)
+  private pendingImages: Map<string, { data: string; mimeType: string }> =
+    new Map();
+
   private async handleMessage(message: {
     command: string;
     projectKey?: string;
     summary?: string;
     description?: string;
+    descriptionHtml?: string;
     issueTypeId?: string;
     assigneeAccountId?: string;
     labels?: string[];
     linkTypeId?: string;
     linkDirection?: string;
     targetIssueKey?: string;
+    imageId?: string;
+    imageData?: string;
+    imageMimeType?: string;
   }): Promise<void> {
     if (message.command === "loadProjectData") {
       // 프로젝트 변경 시 이슈 타입, 사용자, 레이블 다시 로드
@@ -212,6 +220,14 @@ export class IssueFormPanel {
           console.error("Failed to load project data:", error);
         }
       }
+    } else if (message.command === "storeImage") {
+      // 이미지 임시 저장
+      if (message.imageId && message.imageData && message.imageMimeType) {
+        this.pendingImages.set(message.imageId, {
+          data: message.imageData,
+          mimeType: message.imageMimeType,
+        });
+      }
     } else if (message.command === "createIssue") {
       // 이슈 생성
       try {
@@ -220,8 +236,9 @@ export class IssueFormPanel {
             location: vscode.ProgressLocation.Notification,
             title: "이슈를 생성하는 중...",
           },
-          async () =>
-            this.jiraClient.createIssue({
+          async () => {
+            // 먼저 이슈 생성
+            const issue = await this.jiraClient.createIssue({
               projectKey: message.projectKey!,
               summary: message.summary!,
               description: message.description,
@@ -231,8 +248,31 @@ export class IssueFormPanel {
                 message.labels && message.labels.length > 0
                   ? message.labels
                   : undefined,
-            })
+            });
+
+            // 이미지가 있으면 업로드
+            if (this.pendingImages.size > 0) {
+              for (const [imageId, imageInfo] of this.pendingImages) {
+                try {
+                  const buffer = Buffer.from(imageInfo.data, "base64");
+                  const ext = imageInfo.mimeType.split("/")[1] || "png";
+                  const filename = `image_${imageId}.${ext}`;
+                  await this.jiraClient.addAttachment(
+                    issue.key,
+                    buffer,
+                    filename
+                  );
+                } catch (e) {
+                  console.error(`Failed to upload image ${imageId}:`, e);
+                }
+              }
+            }
+
+            return issue;
+          }
         );
+
+        this.pendingImages.clear();
 
         vscode.window
           .showInformationMessage(
@@ -269,14 +309,36 @@ export class IssueFormPanel {
             location: vscode.ProgressLocation.Notification,
             title: "이슈를 수정하는 중...",
           },
-          async () =>
-            this.jiraClient.updateIssue(this.currentIssue!.key, {
+          async () => {
+            // 이슈 업데이트
+            await this.jiraClient.updateIssue(this.currentIssue!.key, {
               summary: message.summary,
               description: message.description,
               assigneeAccountId: message.assigneeAccountId || null,
               labels: message.labels,
-            })
+            });
+
+            // 새 이미지가 있으면 업로드
+            if (this.pendingImages.size > 0) {
+              for (const [imageId, imageInfo] of this.pendingImages) {
+                try {
+                  const buffer = Buffer.from(imageInfo.data, "base64");
+                  const ext = imageInfo.mimeType.split("/")[1] || "png";
+                  const filename = `image_${imageId}.${ext}`;
+                  await this.jiraClient.addAttachment(
+                    this.currentIssue!.key,
+                    buffer,
+                    filename
+                  );
+                } catch (e) {
+                  console.error(`Failed to upload image ${imageId}:`, e);
+                }
+              }
+            }
+          }
         );
+
+        this.pendingImages.clear();
 
         vscode.window.showInformationMessage(
           `${this.currentIssue.key} 이슈가 수정되었어요!`
@@ -299,7 +361,11 @@ export class IssueFormPanel {
       }
     } else if (message.command === "addIssueLink") {
       // 이슈 연결 추가
-      if (!this.currentIssue || !message.linkTypeId || !message.targetIssueKey) {
+      if (
+        !this.currentIssue ||
+        !message.linkTypeId ||
+        !message.targetIssueKey
+      ) {
         return;
       }
 
@@ -327,7 +393,9 @@ export class IssueFormPanel {
         );
 
         vscode.window.showInformationMessage(
-          `${this.currentIssue.key}와 ${message.targetIssueKey.toUpperCase()}가 연결되었어요!`
+          `${
+            this.currentIssue.key
+          }와 ${message.targetIssueKey.toUpperCase()}가 연결되었어요!`
         );
 
         // 폼 새로고침
@@ -597,6 +665,82 @@ export class IssueFormPanel {
       .add-link-form button {
         padding: 8px 16px;
       }
+      
+      /* Rich Text Editor Styles */
+      .rich-editor-container {
+        border: 1px solid var(--vscode-input-border);
+        border-radius: 4px;
+        overflow: hidden;
+      }
+      .rich-editor-toolbar {
+        display: flex;
+        gap: 4px;
+        padding: 8px;
+        background-color: var(--vscode-editor-inactiveSelectionBackground);
+        border-bottom: 1px solid var(--vscode-input-border);
+      }
+      .rich-editor-toolbar button {
+        padding: 4px 8px;
+        font-size: 12px;
+        background-color: var(--vscode-button-secondaryBackground);
+        color: var(--vscode-button-secondaryForeground);
+        border: none;
+        border-radius: 4px;
+        cursor: pointer;
+      }
+      .rich-editor-toolbar button:hover {
+        background-color: var(--vscode-button-secondaryHoverBackground);
+      }
+      .rich-editor {
+        min-height: 200px;
+        max-height: 400px;
+        overflow-y: auto;
+        padding: 12px;
+        background-color: var(--vscode-input-background);
+        color: var(--vscode-input-foreground);
+        font-family: var(--vscode-font-family);
+        font-size: 14px;
+        line-height: 1.6;
+      }
+      .rich-editor:focus {
+        outline: none;
+      }
+      .rich-editor img {
+        max-width: 100%;
+        height: auto;
+        border-radius: 4px;
+        margin: 8px 0;
+        cursor: pointer;
+        border: 2px solid transparent;
+      }
+      .rich-editor img:hover {
+        border-color: var(--vscode-focusBorder);
+      }
+      .rich-editor img.selected {
+        border-color: var(--vscode-button-background);
+      }
+      .rich-editor p {
+        margin: 0 0 8px 0;
+      }
+      .rich-editor-placeholder {
+        color: var(--vscode-input-placeholderForeground);
+        pointer-events: none;
+        position: absolute;
+        top: 12px;
+        left: 12px;
+      }
+      .rich-editor-wrapper {
+        position: relative;
+      }
+      .image-upload-hint {
+        font-size: 11px;
+        color: var(--vscode-descriptionForeground);
+        margin-top: 4px;
+      }
+      .drop-zone-active {
+        background-color: var(--vscode-editor-selectionBackground) !important;
+        border: 2px dashed var(--vscode-focusBorder) !important;
+      }
     `;
   }
 
@@ -641,7 +785,9 @@ export class IssueFormPanel {
               ${issueTypes
                 .map(
                   (t) =>
-                    `<option value="${t.id}">${this.escapeHtml(t.name)}</option>`
+                    `<option value="${t.id}">${this.escapeHtml(
+                      t.name
+                    )}</option>`
                 )
                 .join("")}
             </select>
@@ -653,8 +799,21 @@ export class IssueFormPanel {
           </div>
           
           <div class="form-group">
-            <label for="description">설명</label>
-            <textarea id="description" name="description" placeholder="이슈 설명을 입력하세요"></textarea>
+            <label>설명</label>
+            <div class="rich-editor-container">
+              <div class="rich-editor-toolbar">
+                <button type="button" onclick="insertImage()" title="이미지 삽입">🖼️ 이미지</button>
+                <button type="button" onclick="document.execCommand('bold')" title="굵게">B</button>
+                <button type="button" onclick="document.execCommand('italic')" title="기울임">I</button>
+                <button type="button" onclick="document.execCommand('insertUnorderedList')" title="목록">• 목록</button>
+              </div>
+              <div class="rich-editor-wrapper">
+                <div id="description" class="rich-editor" contenteditable="true"></div>
+                <div id="description-placeholder" class="rich-editor-placeholder">설명을 입력하세요. 이미지를 붙여넣기하거나 드래그해서 추가할 수 있어요.</div>
+              </div>
+            </div>
+            <div class="image-upload-hint">💡 Ctrl+V로 이미지 붙여넣기, 또는 이미지 파일을 드래그앤드롭 하세요</div>
+            <input type="file" id="image-input" accept="image/*" style="display: none" multiple>
           </div>
           
           <div class="form-group">
@@ -702,6 +861,144 @@ export class IssueFormPanel {
         
         <script>
           const vscode = acquireVsCodeApi();
+          const editor = document.getElementById('description');
+          const placeholder = document.getElementById('description-placeholder');
+          const imageInput = document.getElementById('image-input');
+          let imageCounter = 0;
+          
+          // 플레이스홀더 관리
+          function updatePlaceholder() {
+            const isEmpty = !editor.textContent.trim() && !editor.querySelector('img');
+            placeholder.style.display = isEmpty ? 'block' : 'none';
+          }
+          
+          editor.addEventListener('input', updatePlaceholder);
+          editor.addEventListener('focus', () => placeholder.style.opacity = '0.5');
+          editor.addEventListener('blur', () => placeholder.style.opacity = '1');
+          
+          // 이미지 붙여넣기
+          editor.addEventListener('paste', function(e) {
+            const items = e.clipboardData?.items;
+            if (!items) return;
+            
+            for (const item of items) {
+              if (item.type.startsWith('image/')) {
+                e.preventDefault();
+                const file = item.getAsFile();
+                if (file) {
+                  insertImageFile(file);
+                }
+                return;
+              }
+            }
+          });
+          
+          // 드래그 앤 드롭
+          editor.addEventListener('dragover', function(e) {
+            e.preventDefault();
+            editor.classList.add('drop-zone-active');
+          });
+          
+          editor.addEventListener('dragleave', function(e) {
+            editor.classList.remove('drop-zone-active');
+          });
+          
+          editor.addEventListener('drop', function(e) {
+            e.preventDefault();
+            editor.classList.remove('drop-zone-active');
+            
+            const files = e.dataTransfer?.files;
+            if (files) {
+              for (const file of files) {
+                if (file.type.startsWith('image/')) {
+                  insertImageFile(file);
+                }
+              }
+            }
+          });
+          
+          // 이미지 삽입 버튼
+          function insertImage() {
+            imageInput.click();
+          }
+          
+          imageInput.addEventListener('change', function() {
+            for (const file of this.files) {
+              if (file.type.startsWith('image/')) {
+                insertImageFile(file);
+              }
+            }
+            this.value = '';
+          });
+          
+          // 이미지 파일을 에디터에 삽입
+          function insertImageFile(file) {
+            const reader = new FileReader();
+            reader.onload = function(e) {
+              const imageId = 'img_' + (++imageCounter) + '_' + Date.now();
+              const base64 = e.target.result.split(',')[1];
+              
+              // 이미지를 백엔드에 저장
+              vscode.postMessage({
+                command: 'storeImage',
+                imageId: imageId,
+                imageData: base64,
+                imageMimeType: file.type
+              });
+              
+              // 에디터에 이미지 삽입
+              const img = document.createElement('img');
+              img.src = e.target.result;
+              img.dataset.imageId = imageId;
+              img.onclick = function() {
+                document.querySelectorAll('.rich-editor img').forEach(i => i.classList.remove('selected'));
+                this.classList.add('selected');
+              };
+              
+              // 현재 커서 위치에 삽입
+              const selection = window.getSelection();
+              if (selection.rangeCount > 0) {
+                const range = selection.getRangeAt(0);
+                if (editor.contains(range.commonAncestorContainer)) {
+                  range.insertNode(img);
+                  range.setStartAfter(img);
+                  range.collapse(true);
+                  selection.removeAllRanges();
+                  selection.addRange(range);
+                } else {
+                  editor.appendChild(img);
+                }
+              } else {
+                editor.appendChild(img);
+              }
+              
+              updatePlaceholder();
+            };
+            reader.readAsDataURL(file);
+          }
+          
+          // Delete 키로 선택된 이미지 삭제
+          document.addEventListener('keydown', function(e) {
+            if (e.key === 'Delete' || e.key === 'Backspace') {
+              const selected = editor.querySelector('img.selected');
+              if (selected) {
+                e.preventDefault();
+                selected.remove();
+                updatePlaceholder();
+              }
+            }
+          });
+          
+          // 에디터에서 텍스트 추출 (이미지 제외)
+          function getEditorText() {
+            const clone = editor.cloneNode(true);
+            // 이미지를 플레이스홀더로 대체
+            clone.querySelectorAll('img').forEach((img, idx) => {
+              const placeholder = document.createTextNode('[이미지 ' + (idx + 1) + ']');
+              img.parentNode.replaceChild(placeholder, img);
+            });
+            return clone.textContent || clone.innerText || '';
+          }
           
           // 프로젝트 변경 시 데이터 다시 로드
           document.getElementById('project').addEventListener('change', function() {
@@ -715,20 +1012,17 @@ export class IssueFormPanel {
           window.addEventListener('message', event => {
             const message = event.data;
             if (message.command === 'updateProjectData') {
-              // 이슈 타입 업데이트
               const issueTypeSelect = document.getElementById('issueType');
               issueTypeSelect.innerHTML = message.issueTypes.map(t => 
                 '<option value="' + t.id + '">' + escapeHtml(t.name) + '</option>'
               ).join('');
               
-              // 담당자 업데이트
               const assigneeSelect = document.getElementById('assignee');
               assigneeSelect.innerHTML = '<option value="">담당자 없음</option>' +
                 message.users.map(u => 
                   '<option value="' + u.accountId + '">' + escapeHtml(u.displayName) + '</option>'
                 ).join('');
               
-              // 레이블 업데이트
               const labelsGroup = document.getElementById('labels-group');
               if (message.labels.length > 0) {
                 labelsGroup.innerHTML = message.labels.map(l => 
@@ -758,7 +1052,7 @@ export class IssueFormPanel {
               projectKey: formData.get('project'),
               issueTypeId: formData.get('issueType'),
               summary: formData.get('summary'),
-              description: formData.get('description'),
+              description: getEditorText(),
               assigneeAccountId: formData.get('assignee'),
               labels: labels
             });
@@ -829,10 +1123,22 @@ export class IssueFormPanel {
           </div>
           
           <div class="form-group">
-            <label for="description">설명</label>
-            <textarea id="description" name="description">${this.escapeHtml(
-              description
-            )}</textarea>
+            <label>설명</label>
+            <div class="rich-editor-container">
+              <div class="rich-editor-toolbar">
+                <button type="button" onclick="insertImage()" title="이미지 삽입">🖼️ 이미지</button>
+                <button type="button" onclick="document.execCommand('bold')" title="굵게">B</button>
+                <button type="button" onclick="document.execCommand('italic')" title="기울임">I</button>
+                <button type="button" onclick="document.execCommand('insertUnorderedList')" title="목록">• 목록</button>
+              </div>
+              <div class="rich-editor-wrapper">
+                <div id="description" class="rich-editor" contenteditable="true">${this.escapeHtml(
+                  description
+                )}</div>
+              </div>
+            </div>
+            <div class="image-upload-hint">💡 Ctrl+V로 이미지 붙여넣기, 또는 이미지 파일을 드래그앤드롭 하세요</div>
+            <input type="file" id="image-input" accept="image/*" style="display: none" multiple>
           </div>
           
           <div class="form-group">
@@ -888,8 +1194,7 @@ export class IssueFormPanel {
             linkedIssues.length > 0
               ? linkedIssues
                   .map((link) => {
-                    const linkedIssue =
-                      link.inwardIssue || link.outwardIssue;
+                    const linkedIssue = link.inwardIssue || link.outwardIssue;
                     const linkType = link.inwardIssue
                       ? link.type.inward
                       : link.type.outward;
@@ -938,6 +1243,129 @@ export class IssueFormPanel {
         
         <script>
           const vscode = acquireVsCodeApi();
+          const editor = document.getElementById('description');
+          const imageInput = document.getElementById('image-input');
+          let imageCounter = 0;
+          
+          // 이미지 붙여넣기
+          editor.addEventListener('paste', function(e) {
+            const items = e.clipboardData?.items;
+            if (!items) return;
+            
+            for (const item of items) {
+              if (item.type.startsWith('image/')) {
+                e.preventDefault();
+                const file = item.getAsFile();
+                if (file) {
+                  insertImageFile(file);
+                }
+                return;
+              }
+            }
+          });
+          
+          // 드래그 앤 드롭
+          editor.addEventListener('dragover', function(e) {
+            e.preventDefault();
+            editor.classList.add('drop-zone-active');
+          });
+          
+          editor.addEventListener('dragleave', function(e) {
+            editor.classList.remove('drop-zone-active');
+          });
+          
+          editor.addEventListener('drop', function(e) {
+            e.preventDefault();
+            editor.classList.remove('drop-zone-active');
+            
+            const files = e.dataTransfer?.files;
+            if (files) {
+              for (const file of files) {
+                if (file.type.startsWith('image/')) {
+                  insertImageFile(file);
+                }
+              }
+            }
+          });
+          
+          // 이미지 삽입 버튼
+          function insertImage() {
+            imageInput.click();
+          }
+          
+          imageInput.addEventListener('change', function() {
+            for (const file of this.files) {
+              if (file.type.startsWith('image/')) {
+                insertImageFile(file);
+              }
+            }
+            this.value = '';
+          });
+          
+          // 이미지 파일을 에디터에 삽입
+          function insertImageFile(file) {
+            const reader = new FileReader();
+            reader.onload = function(e) {
+              const imageId = 'img_' + (++imageCounter) + '_' + Date.now();
+              const base64 = e.target.result.split(',')[1];
+              
+              // 이미지를 백엔드에 저장
+              vscode.postMessage({
+                command: 'storeImage',
+                imageId: imageId,
+                imageData: base64,
+                imageMimeType: file.type
+              });
+              
+              // 에디터에 이미지 삽입
+              const img = document.createElement('img');
+              img.src = e.target.result;
+              img.dataset.imageId = imageId;
+              img.onclick = function() {
+                document.querySelectorAll('.rich-editor img').forEach(i => i.classList.remove('selected'));
+                this.classList.add('selected');
+              };
+              
+              // 현재 커서 위치에 삽입
+              const selection = window.getSelection();
+              if (selection.rangeCount > 0) {
+                const range = selection.getRangeAt(0);
+                if (editor.contains(range.commonAncestorContainer)) {
+                  range.insertNode(img);
+                  range.setStartAfter(img);
+                  range.collapse(true);
+                  selection.removeAllRanges();
+                  selection.addRange(range);
+                } else {
+                  editor.appendChild(img);
+                }
+              } else {
+                editor.appendChild(img);
+              }
+            };
+            reader.readAsDataURL(file);
+          }
+          
+          // Delete 키로 선택된 이미지 삭제
+          document.addEventListener('keydown', function(e) {
+            if (e.key === 'Delete' || e.key === 'Backspace') {
+              const selected = editor.querySelector('img.selected');
+              if (selected) {
+                e.preventDefault();
+                selected.remove();
+              }
+            }
+          });
+          
+          // 에디터에서 텍스트 추출 (이미지 제외)
+          function getEditorText() {
+            const clone = editor.cloneNode(true);
+            clone.querySelectorAll('img').forEach((img, idx) => {
+              const placeholder = document.createTextNode('[이미지 ' + (idx + 1) + ']');
+              img.parentNode.replaceChild(placeholder, img);
+            });
+            return clone.textContent || clone.innerText || '';
+          }
           
           // 에러 메시지 수신
           window.addEventListener('message', event => {
@@ -958,7 +1386,7 @@ export class IssueFormPanel {
             vscode.postMessage({
               command: 'updateIssue',
               summary: formData.get('summary'),
-              description: formData.get('description'),
+              description: getEditorText(),
               assigneeAccountId: formData.get('assignee'),
               labels: labels
             });

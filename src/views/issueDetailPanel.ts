@@ -97,6 +97,7 @@ export class IssueDetailPanel {
     comment?: string;
     url?: string;
     attachments?: { id: string; url: string; mimeType: string }[];
+    imageUrls?: string[];
   }): Promise<void> {
     if (message.command === "sendToAgent") {
       // AI 에이전트에게 전송 (기존 커맨드 재사용)
@@ -235,7 +236,89 @@ export class IssueDetailPanel {
       if (this.currentIssue) {
         await this.showIssue(this.currentIssue.key);
       }
+    } else if (message.command === "copyImages") {
+      // 이미지들을 클립보드에 복사 (base64 데이터를 HTML 형식으로)
+      if (message.imageUrls && message.imageUrls.length > 0) {
+        try {
+          await vscode.window.withProgress(
+            {
+              location: vscode.ProgressLocation.Notification,
+              title: `이미지 ${message.imageUrls.length}개를 클립보드에 복사 중...`,
+            },
+            async () => {
+              const imageDataList: string[] = [];
+              
+              for (const url of message.imageUrls!) {
+                try {
+                  const base64 = await this.jiraClient.downloadAttachment(url);
+                  // 이미지 데이터 URI 생성
+                  const mimeType = this.getMimeTypeFromUrl(url);
+                  imageDataList.push(`data:${mimeType};base64,${base64}`);
+                } catch (e) {
+                  console.error(`Failed to download image: ${url}`, e);
+                }
+              }
+
+              if (imageDataList.length > 0) {
+                // 마크다운 형식으로 이미지들 복사 (AI 에이전트가 인식하기 쉬운 형식)
+                const markdown = imageDataList
+                  .map((dataUri, index) => `![이미지 ${index + 1}](${dataUri})`)
+                  .join("\n\n");
+                
+                await vscode.env.clipboard.writeText(markdown);
+                vscode.window.showInformationMessage(
+                  `이미지 ${imageDataList.length}개가 클립보드에 복사되었어요! AI 채팅에 붙여넣기 해주세요.`
+                );
+              } else {
+                vscode.window.showWarningMessage("복사할 이미지가 없어요.");
+              }
+            }
+          );
+        } catch (error) {
+          const msg = error instanceof Error ? error.message : "Unknown error";
+          vscode.window.showErrorMessage(`이미지 복사 실패: ${msg}`);
+        }
+      }
+    } else if (message.command === "copySingleImage") {
+      // 단일 이미지 복사
+      if (message.url) {
+        try {
+          await vscode.window.withProgress(
+            {
+              location: vscode.ProgressLocation.Notification,
+              title: "이미지를 클립보드에 복사 중...",
+            },
+            async () => {
+              const base64 = await this.jiraClient.downloadAttachment(message.url!);
+              const mimeType = this.getMimeTypeFromUrl(message.url!);
+              const dataUri = `data:${mimeType};base64,${base64}`;
+              const markdown = `![이미지](${dataUri})`;
+              await vscode.env.clipboard.writeText(markdown);
+              vscode.window.showInformationMessage(
+                "이미지가 클립보드에 복사되었어요! AI 채팅에 붙여넣기 해주세요."
+              );
+            }
+          );
+        } catch (error) {
+          const msg = error instanceof Error ? error.message : "Unknown error";
+          vscode.window.showErrorMessage(`이미지 복사 실패: ${msg}`);
+        }
+      }
     }
+  }
+
+  /**
+   * URL에서 MIME 타입 추측
+   */
+  private getMimeTypeFromUrl(url: string): string {
+    const lowerUrl = url.toLowerCase();
+    if (lowerUrl.includes(".png")) return "image/png";
+    if (lowerUrl.includes(".gif")) return "image/gif";
+    if (lowerUrl.includes(".webp")) return "image/webp";
+    if (lowerUrl.includes(".svg")) return "image/svg+xml";
+    if (lowerUrl.includes(".bmp")) return "image/bmp";
+    // 기본값은 JPEG
+    return "image/jpeg";
   }
 
   private getLoadingHtml(): string {
@@ -518,18 +601,102 @@ export class IssueDetailPanel {
             left: 0;
             width: 100%;
             height: 100%;
-            background: rgba(0,0,0,0.8);
+            background: rgba(0,0,0,0.9);
             z-index: 1000;
             justify-content: center;
             align-items: center;
+            flex-direction: column;
             cursor: zoom-out;
           }
-          .lightbox img {
+          .lightbox-container {
+            position: relative;
             max-width: 90%;
-            max-height: 90%;
+            max-height: 80%;
+            overflow: auto;
+          }
+          .lightbox img {
+            max-width: 100%;
+            max-height: 100%;
             border-radius: 4px;
             box-shadow: 0 0 20px rgba(0,0,0,0.5);
-            cursor: default;
+            cursor: grab;
+            transition: transform 0.2s ease;
+          }
+          .lightbox img.zoomed {
+            max-width: none;
+            max-height: none;
+            cursor: move;
+          }
+          .lightbox-controls {
+            display: flex;
+            gap: 12px;
+            margin-top: 16px;
+            z-index: 1001;
+          }
+          .lightbox-controls button {
+            background: rgba(255,255,255,0.2);
+            color: white;
+            border: 1px solid rgba(255,255,255,0.3);
+            padding: 8px 16px;
+            border-radius: 4px;
+            cursor: pointer;
+            font-size: 14px;
+          }
+          .lightbox-controls button:hover {
+            background: rgba(255,255,255,0.3);
+          }
+          .context-menu {
+            display: none;
+            position: fixed;
+            background: var(--vscode-menu-background);
+            border: 1px solid var(--vscode-menu-border);
+            border-radius: 4px;
+            box-shadow: 0 4px 12px rgba(0,0,0,0.3);
+            z-index: 2000;
+            min-width: 150px;
+            overflow: hidden;
+          }
+          .context-menu-item {
+            padding: 8px 16px;
+            cursor: pointer;
+            font-size: 13px;
+            color: var(--vscode-menu-foreground);
+          }
+          .context-menu-item:hover {
+            background: var(--vscode-menu-selectionBackground);
+            color: var(--vscode-menu-selectionForeground);
+          }
+          .copy-all-images-btn {
+            background-color: var(--vscode-button-secondaryBackground) !important;
+            color: var(--vscode-button-secondaryForeground) !important;
+          }
+          .image-overlay {
+            position: absolute;
+            top: 4px;
+            right: 4px;
+            background: rgba(0,0,0,0.6);
+            border-radius: 4px;
+            padding: 4px;
+            display: none;
+          }
+          .attachment-item:hover .image-overlay {
+            display: flex;
+            gap: 4px;
+          }
+          .image-overlay button {
+            padding: 4px 8px;
+            font-size: 11px;
+            background: rgba(255,255,255,0.2);
+            border: none;
+            color: white;
+            border-radius: 2px;
+            cursor: pointer;
+          }
+          .image-overlay button:hover {
+            background: rgba(255,255,255,0.4);
+          }
+          .attachment-item {
+            position: relative;
           }
         </style>
       </head>
@@ -651,15 +818,20 @@ export class IssueDetailPanel {
           context.attachments && context.attachments.length > 0
             ? `
           <div class="section">
-            <div class="section-title">Attachments (${
-              context.attachments.length
-            })</div>
+            <div class="section-title" style="display: flex; justify-content: space-between; align-items: center;">
+              <span>Attachments (${context.attachments.length})</span>
+              ${
+                context.attachments.filter((a) => a.mimeType.startsWith("image/")).length > 0
+                  ? `<button class="copy-all-images-btn" onclick="copyAllImages()">📷 모든 이미지 복사 (${context.attachments.filter((a) => a.mimeType.startsWith("image/")).length}개)</button>`
+                  : ""
+              }
+            </div>
             <div class="attachments-grid">
               ${context.attachments
                 .map((att) => {
                   const isImage = att.mimeType.startsWith("image/");
                   return `
-                  <div class="attachment-item">
+                  <div class="attachment-item" ${isImage ? `oncontextmenu="showImageContextMenu(event, '${att.url}')"` : ""}>
                     ${
                       isImage
                         ? `<img src="${
@@ -669,7 +841,11 @@ export class IssueDetailPanel {
                             att.url
                           }" class="attachment-thumbnail lazy-image" alt="${this.escapeHtml(
                             att.filename
-                          )}" onclick="showImagePreview(this.src)" onerror="this.src='https://file-icons.js.org/icons/default.svg'; this.style.objectFit='contain';">`
+                          )}" onclick="showImagePreview(this.src, '${att.url}')" onerror="this.src='https://file-icons.js.org/icons/default.svg'; this.style.objectFit='contain';">
+                          <div class="image-overlay">
+                            <button onclick="event.stopPropagation(); copyImage('${att.url}')" title="이미지 복사">📋</button>
+                            <button onclick="event.stopPropagation(); showImagePreview(this.parentElement.previousElementSibling.src, '${att.url}')" title="확대">🔍</button>
+                          </div>`
                         : `<div class="attachment-thumbnail" style="display:flex;align-items:center;justify-content:center;font-size:24px;background:var(--vscode-editor-inactiveSelectionBackground);cursor:pointer;" onclick="openAttachment('${att.url}')">📄</div>`
                     }
                     <div class="attachment-info">
@@ -762,8 +938,17 @@ export class IssueDetailPanel {
           Cursor의 AI 채팅에 붙여넣기하면 AI가 이슈 내용을 이해하고 코드를 수정해줄 수 있어요!</p>
         </div>
 
+        <!-- Context Menu -->
+        <div id="context-menu" class="context-menu">
+          <div class="context-menu-item" onclick="copySelectedImage()">📋 이미지 복사</div>
+          <div class="context-menu-item" onclick="openSelectedImage()">🔗 브라우저에서 열기</div>
+        </div>
+
         <script>
           const vscode = acquireVsCodeApi();
+          let currentZoom = 1;
+          let currentImageUrl = null;
+          let selectedImageUrl = null;
           
           function copyForAgent() {
             vscode.postMessage({ command: 'copyForAgent' });
@@ -789,17 +974,121 @@ export class IssueDetailPanel {
             vscode.postMessage({ command: 'refresh' });
           }
 
-          function showImagePreview(src) {
+          // 이미지 복사 기능
+          function copyImage(url) {
+            vscode.postMessage({ command: 'copySingleImage', url: url });
+          }
+
+          function copySelectedImage() {
+            if (selectedImageUrl) {
+              copyImage(selectedImageUrl);
+            }
+            hideContextMenu();
+          }
+
+          function openSelectedImage() {
+            if (selectedImageUrl) {
+              vscode.postMessage({ command: 'openAttachment', url: selectedImageUrl });
+            }
+            hideContextMenu();
+          }
+
+          // 모든 이미지 복사
+          function copyAllImages() {
+            const imageUrls = _attachments
+              .filter(a => a.mimeType.startsWith('image/'))
+              .map(a => a.url);
+            
+            if (imageUrls.length > 0) {
+              vscode.postMessage({ command: 'copyImages', imageUrls: imageUrls });
+            }
+          }
+
+          // 컨텍스트 메뉴 표시
+          function showImageContextMenu(event, url) {
+            event.preventDefault();
+            event.stopPropagation();
+            
+            selectedImageUrl = url;
+            const menu = document.getElementById('context-menu');
+            menu.style.display = 'block';
+            menu.style.left = event.pageX + 'px';
+            menu.style.top = event.pageY + 'px';
+          }
+
+          function hideContextMenu() {
+            document.getElementById('context-menu').style.display = 'none';
+            selectedImageUrl = null;
+          }
+
+          // 문서 클릭 시 컨텍스트 메뉴 숨기기
+          document.addEventListener('click', function(e) {
+            if (!e.target.closest('#context-menu')) {
+              hideContextMenu();
+            }
+          });
+
+          // 이미지 미리보기 (확대 기능 포함)
+          function showImagePreview(src, originalUrl) {
             if (!src || src.includes('file-icons.js.org')) return;
+            
+            currentImageUrl = originalUrl || src;
+            currentZoom = 1;
+            
             const lightbox = document.getElementById('lightbox');
             const img = document.getElementById('lightbox-img');
             img.src = src;
+            img.style.transform = 'scale(1)';
+            img.classList.remove('zoomed');
             lightbox.style.display = 'flex';
           }
 
           function hideLightbox() {
             document.getElementById('lightbox').style.display = 'none';
+            currentZoom = 1;
+            currentImageUrl = null;
           }
+
+          function zoomIn() {
+            currentZoom = Math.min(currentZoom + 0.5, 5);
+            applyZoom();
+          }
+
+          function zoomOut() {
+            currentZoom = Math.max(currentZoom - 0.5, 0.5);
+            applyZoom();
+          }
+
+          function resetZoom() {
+            currentZoom = 1;
+            applyZoom();
+          }
+
+          function applyZoom() {
+            const img = document.getElementById('lightbox-img');
+            img.style.transform = 'scale(' + currentZoom + ')';
+            if (currentZoom > 1) {
+              img.classList.add('zoomed');
+            } else {
+              img.classList.remove('zoomed');
+            }
+          }
+
+          function copyLightboxImage() {
+            if (currentImageUrl) {
+              copyImage(currentImageUrl);
+            }
+          }
+
+          // 마우스 휠로 확대/축소
+          document.getElementById('lightbox').addEventListener('wheel', function(e) {
+            e.preventDefault();
+            if (e.deltaY < 0) {
+              zoomIn();
+            } else {
+              zoomOut();
+            }
+          });
 
           // 이미지 업데이트 메시지 리스너
           window.addEventListener('message', event => {
@@ -889,7 +1178,16 @@ export class IssueDetailPanel {
           })();
         </script>
         <div id="lightbox" class="lightbox" onclick="hideLightbox()">
-          <img id="lightbox-img" src="" onclick="event.stopPropagation()">
+          <div class="lightbox-container" onclick="event.stopPropagation()">
+            <img id="lightbox-img" src="">
+          </div>
+          <div class="lightbox-controls" onclick="event.stopPropagation()">
+            <button onclick="zoomOut()">➖ 축소</button>
+            <button onclick="resetZoom()">100%</button>
+            <button onclick="zoomIn()">➕ 확대</button>
+            <button onclick="copyLightboxImage()">📋 복사</button>
+            <button onclick="hideLightbox()">✕ 닫기</button>
+          </div>
         </div>
       </body>
       </html>

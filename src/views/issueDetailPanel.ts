@@ -247,7 +247,7 @@ export class IssueDetailPanel {
             },
             async () => {
               const imageDataList: string[] = [];
-              
+
               for (const url of message.imageUrls!) {
                 try {
                   const base64 = await this.jiraClient.downloadAttachment(url);
@@ -264,7 +264,7 @@ export class IssueDetailPanel {
                 const markdown = imageDataList
                   .map((dataUri, index) => `![이미지 ${index + 1}](${dataUri})`)
                   .join("\n\n");
-                
+
                 await vscode.env.clipboard.writeText(markdown);
                 vscode.window.showInformationMessage(
                   `이미지 ${imageDataList.length}개가 클립보드에 복사되었어요! AI 채팅에 붙여넣기 해주세요.`
@@ -289,7 +289,9 @@ export class IssueDetailPanel {
               title: "이미지를 클립보드에 복사 중...",
             },
             async () => {
-              const base64 = await this.jiraClient.downloadAttachment(message.url!);
+              const base64 = await this.jiraClient.downloadAttachment(
+                message.url!
+              );
               const mimeType = this.getMimeTypeFromUrl(message.url!);
               const dataUri = `data:${mimeType};base64,${base64}`;
               const markdown = `![이미지](${dataUri})`;
@@ -821,8 +823,14 @@ export class IssueDetailPanel {
             <div class="section-title" style="display: flex; justify-content: space-between; align-items: center;">
               <span>Attachments (${context.attachments.length})</span>
               ${
-                context.attachments.filter((a) => a.mimeType.startsWith("image/")).length > 0
-                  ? `<button class="copy-all-images-btn" onclick="copyAllImages()">📷 모든 이미지 복사 (${context.attachments.filter((a) => a.mimeType.startsWith("image/")).length}개)</button>`
+                context.attachments.filter((a) =>
+                  a.mimeType.startsWith("image/")
+                ).length > 0
+                  ? `<button class="copy-all-images-btn" onclick="copyAllImages()">📷 모든 이미지 복사 (${
+                      context.attachments.filter((a) =>
+                        a.mimeType.startsWith("image/")
+                      ).length
+                    }개)</button>`
                   : ""
               }
             </div>
@@ -831,20 +839,27 @@ export class IssueDetailPanel {
                 .map((att) => {
                   const isImage = att.mimeType.startsWith("image/");
                   return `
-                  <div class="attachment-item" ${isImage ? `oncontextmenu="showImageContextMenu(event, '${att.url}')"` : ""}>
+                  <div class="attachment-item" ${
+                    isImage
+                      ? `oncontextmenu="showImageContextMenu(event, '${att.url}')"`
+                      : ""
+                  }>
                     ${
                       isImage
-                        ? `<img src="${
-                            att.thumbnailUrl ||
-                            "https://file-icons.js.org/icons/default.svg"
-                          }" data-url="${
+                        ? `<img src="https://file-icons.js.org/icons/default.svg" data-url="${
                             att.url
                           }" class="attachment-thumbnail lazy-image" alt="${this.escapeHtml(
                             att.filename
-                          )}" onclick="showImagePreview(this.src, '${att.url}')" onerror="this.src='https://file-icons.js.org/icons/default.svg'; this.style.objectFit='contain';">
+                          )}" onclick="showImagePreview(this.src, '${
+                            att.url
+                          }')">
                           <div class="image-overlay">
-                            <button onclick="event.stopPropagation(); copyImage('${att.url}')" title="이미지 복사">📋</button>
-                            <button onclick="event.stopPropagation(); showImagePreview(this.parentElement.previousElementSibling.src, '${att.url}')" title="확대">🔍</button>
+                            <button onclick="event.stopPropagation(); copyImage('${
+                              att.url
+                            }')" title="이미지 복사">📋</button>
+                            <button onclick="event.stopPropagation(); showImagePreview(this.parentElement.previousElementSibling.src, '${
+                              att.url
+                            }')" title="확대">🔍</button>
                           </div>`
                         : `<div class="attachment-thumbnail" style="display:flex;align-items:center;justify-content:center;font-size:24px;background:var(--vscode-editor-inactiveSelectionBackground);cursor:pointer;" onclick="openAttachment('${att.url}')">📄</div>`
                     }
@@ -949,6 +964,7 @@ export class IssueDetailPanel {
           let currentZoom = 1;
           let currentImageUrl = null;
           let selectedImageUrl = null;
+          let _attachments = [];
           
           function copyForAgent() {
             vscode.postMessage({ command: 'copyForAgent' });
@@ -972,6 +988,10 @@ export class IssueDetailPanel {
           
           function refresh() {
             vscode.postMessage({ command: 'refresh' });
+          }
+
+          function openInBrowser() {
+            vscode.postMessage({ command: 'openInBrowser' });
           }
 
           // 이미지 복사 기능
@@ -1080,13 +1100,18 @@ export class IssueDetailPanel {
             }
           }
 
-          // 마우스 휠로 확대/축소
-          document.getElementById('lightbox').addEventListener('wheel', function(e) {
-            e.preventDefault();
-            if (e.deltaY < 0) {
-              zoomIn();
-            } else {
-              zoomOut();
+          // 마우스 휠로 확대/축소 (DOM 로드 후 실행)
+          document.addEventListener('DOMContentLoaded', function() {
+            const lightbox = document.getElementById('lightbox');
+            if (lightbox) {
+              lightbox.addEventListener('wheel', function(e) {
+                e.preventDefault();
+                if (e.deltaY < 0) {
+                  zoomIn();
+                } else {
+                  zoomOut();
+                }
+              });
             }
           });
 

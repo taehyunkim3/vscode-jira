@@ -1,6 +1,6 @@
 import * as vscode from 'vscode';
 import { JiraClient } from './jira/client';
-import { JiraIssueTreeProvider } from './views/issueTreeProvider';
+import { JiraIssueTreeProvider, JiraIssueDragAndDropController } from './views/issueTreeProvider';
 import { registerCommands } from './commands';
 
 /**
@@ -15,10 +15,18 @@ export function activate(context: vscode.ExtensionContext): void {
   // 이슈 목록 TreeView Provider 초기화
   const issueTreeProvider = new JiraIssueTreeProvider(jiraClient);
   
-  // TreeView 등록
+  // 드래그 앤 드롭 컨트롤러 초기화
+  const dragAndDropController = new JiraIssueDragAndDropController(
+    jiraClient,
+    issueTreeProvider
+  );
+  
+  // TreeView 등록 (드래그 앤 드롭 지원)
   const treeView = vscode.window.createTreeView('jira.issueList', {
     treeDataProvider: issueTreeProvider,
     showCollapseAll: true,
+    dragAndDropController: dragAndDropController,
+    canSelectMany: false,
   });
   context.subscriptions.push(treeView);
 

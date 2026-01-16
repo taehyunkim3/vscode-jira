@@ -381,4 +381,138 @@ export class JiraIssueTreeProvider
   findIssue(issueKey: string): JiraIssue | undefined {
     return this.issues.find((issue) => issue.key === issueKey);
   }
+
+  /**
+   * 현재 상태 그룹 수 반환 (드래그 앤 드롭 가능 여부 판단용)
+   */
+  getStatusGroupCount(): number {
+    let filteredIssues = this.issues;
+    if (this.statusFilters.size > 0) {
+      filteredIssues = this.issues.filter((issue) =>
+        this.statusFilters.has(issue.fields.status.name)
+      );
+    }
+
+    const statuses = new Set<string>();
+    for (const issue of filteredIssues) {
+      statuses.add(issue.fields.status.name);
+    }
+    return statuses.size;
+  }
+}
+
+/**
+ * 드래그 앤 드롭 컨트롤러 - 이슈를 다른 상태 그룹으로 이동
+ */
+export class JiraIssueDragAndDropController
+  implements
+    vscode.TreeDragAndDropController<
+      JiraIssueTreeItem | JiraStatusGroupTreeItem
+    >
+{
+  readonly dropMimeTypes = ["application/vnd.code.tree.jiraissue"];
+  readonly dragMimeTypes = ["application/vnd.code.tree.jiraissue"];
+
+  constructor(
+    private readonly jiraClient: JiraClient,
+    private readonly issueTreeProvider: JiraIssueTreeProvider
+  ) {}
+
+  handleDrag(
+    source: readonly (JiraIssueTreeItem | JiraStatusGroupTreeItem)[],
+    dataTransfer: vscode.DataTransfer,
+    _token: vscode.CancellationToken
+  ): void {
+    // 이슈만 드래그 가능
+    const issues = source.filter(
+      (item) => item instanceof JiraIssueTreeItem
+    ) as JiraIssueTreeItem[];
+
+    if (issues.length > 0) {
+      const issueKeys = issues.map((item) => item.issue.key);
+      dataTransfer.set(
+        "application/vnd.code.tree.jiraissue",
+        new vscode.DataTransferItem(issueKeys)
+      );
+    }
+  }
+
+  async handleDrop(
+    target: JiraIssueTreeItem | JiraStatusGroupTreeItem | undefined,
+    dataTransfer: vscode.DataTransfer,
+    _token: vscode.CancellationToken
+  ): Promise<void> {
+    // 상태 그룹에만 드롭 가능
+    if (!(target instanceof JiraStatusGroupTreeItem)) {
+      return;
+    }
+
+    const transferItem = dataTransfer.get("application/vnd.code.tree.jiraissue");
+    if (!transferItem) {
+      return;
+    }
+
+    const issueKeys = transferItem.value as string[];
+    if (!issueKeys || issueKeys.length === 0) {
+      return;
+    }
+
+    const targetStatus = target.statusName;
+
+    // 각 이슈에 대해 상태 변경 시도
+    for (const issueKey of issueKeys) {
+      const issue = this.issueTreeProvider.findIssue(issueKey);
+      if (!issue) {
+        continue;
+      }
+
+      // 이미 같은 상태면 스킵
+      if (issue.fields.status.name === targetStatus) {
+        continue;
+      }
+
+      try {
+        // 가능한 전환 조회
+        const transitions = await this.jiraClient.getTransitions(issueKey);
+
+        // 대상 상태로 전환 가능한 트랜지션 찾기
+        const matchingTransition = transitions.find(
+          (t) => t.to.name === targetStatus
+        );
+
+        if (!matchingTransition) {
+          vscode.window.showWarningMessage(
+            `${issueKey}을(를) "${targetStatus}" 상태로 직접 변경할 수 없어요. ` +
+              `가능한 상태: ${transitions.map((t) => t.to.name).join(", ")}`
+          );
+          continue;
+        }
+
+        await vscode.window.withProgress(
+          {
+            location: vscode.ProgressLocation.Notification,
+            title: `${issueKey} 상태를 "${targetStatus}"으로 변경 중...`,
+          },
+          async () => {
+            await this.jiraClient.transitionIssue(
+              issueKey,
+              matchingTransition.id
+            );
+          }
+        );
+
+        vscode.window.showInformationMessage(
+          `${issueKey} 이슈 상태가 "${targetStatus}"으로 변경되었어요.`
+        );
+      } catch (error) {
+        const message = error instanceof Error ? error.message : "Unknown error";
+        vscode.window.showErrorMessage(
+          `${issueKey} 상태 변경 실패: ${message}`
+        );
+      }
+    }
+
+    // 이슈 목록 새로고침
+    await this.issueTreeProvider.refresh();
+  }
 }

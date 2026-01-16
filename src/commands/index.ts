@@ -1,6 +1,6 @@
 import * as vscode from "vscode";
 import { JiraClient } from "../jira/client";
-import { JiraIssueTreeProvider } from "../views/issueTreeProvider";
+import { JiraIssueTreeProvider, JiraIssueTreeItem } from "../views/issueTreeProvider";
 import { IssueDetailPanel } from "../views/issueDetailPanel";
 
 /**
@@ -481,6 +481,90 @@ ${formatted}`;
         );
       }
     })
+  );
+
+  // 상태 변경
+  context.subscriptions.push(
+    vscode.commands.registerCommand(
+      "jira.changeStatus",
+      async (item?: JiraIssueTreeItem) => {
+        if (!jiraClient.isConfigured()) {
+          vscode.window.showWarningMessage("Jira 설정이 필요해요.");
+          return;
+        }
+
+        let issueKey: string | undefined;
+
+        if (item?.issue) {
+          issueKey = item.issue.key;
+        } else {
+          issueKey = await vscode.window.showInputBox({
+            prompt: "상태를 변경할 이슈 키를 입력하세요",
+            placeHolder: "PROJ-123",
+          });
+        }
+
+        if (!issueKey) {
+          return;
+        }
+
+        try {
+          const transitions = await vscode.window.withProgress(
+            {
+              location: vscode.ProgressLocation.Notification,
+              title: `${issueKey} 이슈의 상태 전환 옵션을 불러오는 중...`,
+            },
+            async () => {
+              return await jiraClient.getTransitions(issueKey);
+            }
+          );
+
+          if (transitions.length === 0) {
+            vscode.window.showWarningMessage(
+              `${issueKey} 이슈에 대해 가능한 상태 전환이 없어요.`
+            );
+            return;
+          }
+
+          const items = transitions.map((transition) => ({
+            label: `$(arrow-right) ${transition.name}`,
+            description: `→ ${transition.to.name}`,
+            transition,
+          }));
+
+          const selected = await vscode.window.showQuickPick(items, {
+            placeHolder: `${issueKey} 이슈의 상태를 변경할 전환을 선택하세요`,
+          });
+
+          if (!selected) {
+            return;
+          }
+
+          await vscode.window.withProgress(
+            {
+              location: vscode.ProgressLocation.Notification,
+              title: `${issueKey} 상태를 "${selected.transition.to.name}"으로 변경 중...`,
+            },
+            async () => {
+              await jiraClient.transitionIssue(issueKey, selected.transition.id);
+            }
+          );
+
+          vscode.window.showInformationMessage(
+            `${issueKey} 이슈 상태가 "${selected.transition.to.name}"으로 변경되었어요.`
+          );
+
+          // 이슈 목록 새로고침
+          await issueTreeProvider.refresh();
+        } catch (error) {
+          const message =
+            error instanceof Error ? error.message : "Unknown error";
+          vscode.window.showErrorMessage(
+            `상태 변경에 실패했어요: ${message}`
+          );
+        }
+      }
+    )
   );
 
   // 담당자별 필터링

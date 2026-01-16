@@ -1,6 +1,13 @@
 import * as vscode from "vscode";
+import * as fs from "fs";
+import * as path from "path";
+import * as os from "os";
+import { exec } from "child_process";
+import { promisify } from "util";
 import { JiraClient } from "../jira/client";
 import { JiraIssue, AgentIssueContext } from "../jira/types";
+
+const execAsync = promisify(exec);
 
 /**
  * Jira 이슈 상세 정보를 Webview로 표시하는 패널
@@ -97,7 +104,6 @@ export class IssueDetailPanel {
     comment?: string;
     url?: string;
     attachments?: { id: string; url: string; mimeType: string }[];
-    imageUrls?: string[];
   }): Promise<void> {
     if (message.command === "sendToAgent") {
       // AI 에이전트에게 전송 (기존 커맨드 재사용)
@@ -236,51 +242,8 @@ export class IssueDetailPanel {
       if (this.currentIssue) {
         await this.showIssue(this.currentIssue.key);
       }
-    } else if (message.command === "copyImages") {
-      // 이미지들을 클립보드에 복사 (base64 데이터를 HTML 형식으로)
-      if (message.imageUrls && message.imageUrls.length > 0) {
-        try {
-          await vscode.window.withProgress(
-            {
-              location: vscode.ProgressLocation.Notification,
-              title: `이미지 ${message.imageUrls.length}개를 클립보드에 복사 중...`,
-            },
-            async () => {
-              const imageDataList: string[] = [];
-
-              for (const url of message.imageUrls!) {
-                try {
-                  const base64 = await this.jiraClient.downloadAttachment(url);
-                  // 이미지 데이터 URI 생성
-                  const mimeType = this.getMimeTypeFromUrl(url);
-                  imageDataList.push(`data:${mimeType};base64,${base64}`);
-                } catch (e) {
-                  console.error(`Failed to download image: ${url}`, e);
-                }
-              }
-
-              if (imageDataList.length > 0) {
-                // 마크다운 형식으로 이미지들 복사 (AI 에이전트가 인식하기 쉬운 형식)
-                const markdown = imageDataList
-                  .map((dataUri, index) => `![이미지 ${index + 1}](${dataUri})`)
-                  .join("\n\n");
-
-                await vscode.env.clipboard.writeText(markdown);
-                vscode.window.showInformationMessage(
-                  `이미지 ${imageDataList.length}개가 클립보드에 복사되었어요! AI 채팅에 붙여넣기 해주세요.`
-                );
-              } else {
-                vscode.window.showWarningMessage("복사할 이미지가 없어요.");
-              }
-            }
-          );
-        } catch (error) {
-          const msg = error instanceof Error ? error.message : "Unknown error";
-          vscode.window.showErrorMessage(`이미지 복사 실패: ${msg}`);
-        }
-      }
     } else if (message.command === "copySingleImage") {
-      // 단일 이미지 복사
+      // 단일 이미지를 파일로 클립보드에 복사
       if (message.url) {
         try {
           await vscode.window.withProgress(
@@ -292,12 +255,24 @@ export class IssueDetailPanel {
               const base64 = await this.jiraClient.downloadAttachment(
                 message.url!
               );
-              const mimeType = this.getMimeTypeFromUrl(message.url!);
-              const dataUri = `data:${mimeType};base64,${base64}`;
-              const markdown = `![이미지](${dataUri})`;
-              await vscode.env.clipboard.writeText(markdown);
+
+              const tempDir = path.join(os.tmpdir(), "jira-images");
+              if (!fs.existsSync(tempDir)) {
+                fs.mkdirSync(tempDir, { recursive: true });
+              }
+
+              const ext = this.getExtensionFromUrl(message.url!);
+              const filename = `jira_image_${Date.now()}${ext}`;
+              const filePath = path.join(tempDir, filename);
+
+              // base64를 파일로 저장
+              fs.writeFileSync(filePath, Buffer.from(base64, "base64"));
+
+              // macOS: osascript로 파일을 클립보드에 복사
+              await this.copyFileToClipboard(filePath);
+
               vscode.window.showInformationMessage(
-                "이미지가 클립보드에 복사되었어요! AI 채팅에 붙여넣기 해주세요."
+                "이미지가 클립보드에 복사되었어요! 붙여넣기 해주세요."
               );
             }
           );
@@ -321,6 +296,74 @@ export class IssueDetailPanel {
     if (lowerUrl.includes(".bmp")) return "image/bmp";
     // 기본값은 JPEG
     return "image/jpeg";
+  }
+
+  /**
+   * URL에서 파일 확장자 추출
+   */
+  private getExtensionFromUrl(url: string): string {
+    const lowerUrl = url.toLowerCase();
+    if (lowerUrl.includes(".png")) return ".png";
+    if (lowerUrl.includes(".gif")) return ".gif";
+    if (lowerUrl.includes(".webp")) return ".webp";
+    if (lowerUrl.includes(".svg")) return ".svg";
+    if (lowerUrl.includes(".bmp")) return ".bmp";
+    if (lowerUrl.includes(".jpeg")) return ".jpeg";
+    // 기본값은 .jpg
+    return ".jpg";
+  }
+
+  /**
+   * 파일을 클립보드에 복사 (macOS)
+   */
+  private async copyFileToClipboard(filePath: string): Promise<void> {
+    if (process.platform === "darwin") {
+      // macOS: osascript를 사용하여 이미지 파일을 클립보드에 복사
+      const script = `
+        set theFile to POSIX file "${filePath}"
+        set theImage to read theFile as «class PNGf»
+        set the clipboard to theImage
+      `;
+      try {
+        await execAsync(`osascript -e '${script.replace(/'/g, "'\\''")}'`);
+      } catch {
+        // PNG 실패 시 JPEG로 시도
+        const jpegScript = `
+          set theFile to POSIX file "${filePath}"
+          set theImage to read theFile as JPEG picture
+          set the clipboard to theImage
+        `;
+        try {
+          await execAsync(
+            `osascript -e '${jpegScript.replace(/'/g, "'\\''")}'`
+          );
+        } catch {
+          // 이미지로 복사 실패 시 파일로 복사
+          const fileScript = `
+            tell application "Finder"
+              set the clipboard to (POSIX file "${filePath}" as alias)
+            end tell
+          `;
+          await execAsync(
+            `osascript -e '${fileScript.replace(/'/g, "'\\''")}'`
+          );
+        }
+      }
+    } else if (process.platform === "win32") {
+      // Windows: PowerShell을 사용
+      const script = `
+        Add-Type -AssemblyName System.Windows.Forms;
+        $files = New-Object System.Collections.Specialized.StringCollection;
+        $files.Add("${filePath}");
+        [System.Windows.Forms.Clipboard]::SetFileDropList($files)
+      `;
+      await execAsync(`powershell -command "${script.replace(/"/g, '"')}"`);
+    } else {
+      // Linux: xclip 사용
+      await execAsync(
+        `xclip -selection clipboard -t image/png -i "${filePath}"`
+      );
+    }
   }
 
   private getLoadingHtml(): string {
@@ -820,20 +863,9 @@ export class IssueDetailPanel {
           context.attachments && context.attachments.length > 0
             ? `
           <div class="section">
-            <div class="section-title" style="display: flex; justify-content: space-between; align-items: center;">
-              <span>Attachments (${context.attachments.length})</span>
-              ${
-                context.attachments.filter((a) =>
-                  a.mimeType.startsWith("image/")
-                ).length > 0
-                  ? `<button class="copy-all-images-btn" onclick="copyAllImages()">📷 모든 이미지 복사 (${
-                      context.attachments.filter((a) =>
-                        a.mimeType.startsWith("image/")
-                      ).length
-                    }개)</button>`
-                  : ""
-              }
-            </div>
+            <div class="section-title">Attachments (${
+              context.attachments.length
+            })</div>
             <div class="attachments-grid">
               ${context.attachments
                 .map((att) => {
@@ -1013,16 +1045,7 @@ export class IssueDetailPanel {
             hideContextMenu();
           }
 
-          // 모든 이미지 복사
-          function copyAllImages() {
-            const imageUrls = _attachments
-              .filter(a => a.mimeType.startsWith('image/'))
-              .map(a => a.url);
-            
-            if (imageUrls.length > 0) {
-              vscode.postMessage({ command: 'copyImages', imageUrls: imageUrls });
-            }
-          }
+
 
           // 컨텍스트 메뉴 표시
           function showImageContextMenu(event, url) {
